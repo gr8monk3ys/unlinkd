@@ -28,6 +28,8 @@ stored locally. There is no backend, no account, and no tracking.
 > connector and tracks the request against its statutory window; it does not
 > submit the request for you.
 
+Made by [Lorenzo Scaturchio](https://lscaturchio.xyz).
+
 ## Product Requirements
 
 - `docs/PRD-digital-disappearance.md` — the **long-term vision**. Much of it is
