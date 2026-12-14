@@ -3,6 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import * as ed from '@noble/ed25519';
 import { sha512 } from '@noble/hashes/sha2.js';
+import { FEED_FORMAT_VERSION, catalogSourceSchema, findCatalogProblems } from '../connectors/schema.mjs';
 
 ed.hashes.sha512 = sha512;
 
@@ -32,41 +33,6 @@ function parseArgs(argv) {
   }
   return out;
 }
-
-const connectorStepSchema = z.union([
-  z.object({
-    id: z.string().min(1),
-    type: z.literal('manual'),
-    title: z.string().min(1),
-    instructions: z.string().min(1),
-    evidenceHint: z.string().optional()
-  }),
-  z.object({
-    id: z.string().min(1),
-    type: z.literal('agent'),
-    title: z.string().min(1),
-    action: z.object({
-      kind: z.enum(['navigate', 'fill', 'click', 'waitForText', 'screenshot']),
-      selector: z.string().optional(),
-      value: z.string().optional(),
-      url: z.string().optional()
-    }),
-    evidenceHint: z.string().optional()
-  })
-]);
-
-const connectorDefinitionSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  category: z.enum(['broker', 'account', 'search', 'other']),
-  description: z.string().min(1),
-  defaultRecheckDays: z.number().int().positive(),
-  steps: z.array(connectorStepSchema).min(1),
-  jurisdictions: z.array(z.string()).optional(),
-  lastReviewed: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u, 'lastReviewed must be an ISO date (YYYY-MM-DD)')
-});
-
-const sourceSchema = z.array(connectorDefinitionSchema);
 
 function loadSigningKey() {
   if (!fs.existsSync(KEY_PATH)) {
@@ -99,10 +65,16 @@ function loadSourceConnectors() {
   }
 
   const raw = JSON.parse(fs.readFileSync(SOURCE_PATH, 'utf8'));
-  const validated = sourceSchema.safeParse(raw);
+  const validated = catalogSourceSchema.safeParse(raw);
   if (!validated.success) {
     console.error('Connector source failed validation:');
     console.error(validated.error.toString());
+    process.exit(1);
+  }
+
+  const problems = findCatalogProblems(validated.data);
+  if (problems.length > 0) {
+    console.error(`Connector source has problems:\n  ${problems.join('\n  ')}`);
     process.exit(1);
   }
 
@@ -117,7 +89,7 @@ async function main() {
   const catalogVersion = args.version ?? new Date().toISOString().slice(0, 10);
 
   const feed = {
-    version: 1,
+    version: FEED_FORMAT_VERSION,
     catalogVersion,
     generatedAt: new Date().toISOString(),
     connectors

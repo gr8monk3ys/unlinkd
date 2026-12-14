@@ -19,6 +19,8 @@
     "connectors:keygen": "node scripts/connectors_keygen.mjs",
     "connectors:publish": "node scripts/connectors_publish.mjs",
     "connectors:check": "node scripts/connectors_check_freshness.mjs",
+    "connectors:schema": "node scripts/connectors_schema.mjs",
+    "connectors:validate": "node scripts/connectors_validate.mjs",
     "typecheck": "tsc",
     "depcruise": "depcruise src --ignore-known",
     "check": "npm run lint && npm run typecheck && npm run depcruise && npm test && npm run build"
