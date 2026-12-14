@@ -27,6 +27,17 @@ describe('findEmailLink', () => {
     expect(findEmailLink(plain, { contains: 'removal', urlPrefix: 'https://evil.example/', since })).toBeNull();
   });
 
+  it('never returns a link on another host that merely starts with the prefix text', () => {
+    const lookalike = message(
+      'From: Desk <noreply@broker.example.test>\nSubject: Confirm your removal\nDate: Sat, 01 Jan 2028 10:00:00 +0000',
+      'https://broker.example.test.evil.example/confirm https://broker.example.test@evil.example/confirm'
+    );
+    expect(findEmailLink(lookalike, { contains: 'removal', urlPrefix: 'https://broker.example.test', since })).toBeNull();
+    expect(findEmailLink(plain, { contains: 'removal', urlPrefix: 'https://broker.example.test', since })).toBe(
+      'https://broker.example.test/confirm?token=a&b=1'
+    );
+  });
+
   it('matches on sender and decodes quoted-printable and base64 bodies', () => {
     const qp = message(
       'From: Desk <noreply@broker.example.test>\nSubject: Hello\nDate: Sat, 01 Jan 2028 10:00:00 +0000\nContent-Transfer-Encoding: quoted-printable',

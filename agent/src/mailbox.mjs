@@ -42,6 +42,16 @@ function textParts(headers, body) {
     .map(([head, partBody]) => decodeBody(partBody, unfold(head)['content-transfer-encoding']));
 }
 
+/** Same origin as the prefix and under its path. Comparing text alone would accept https://broker.example.evil.net for https://broker.example. */
+function isUnderPrefix(link, urlPrefix) {
+  if (!URL.canParse(link) || !URL.canParse(urlPrefix)) {
+    return false;
+  }
+  const prefix = new URL(urlPrefix);
+  const url = new URL(link);
+  return url.origin === prefix.origin && url.href.startsWith(prefix.href);
+}
+
 /**
  * Newest link starting with `urlPrefix` in a message whose From or Subject contains `contains`
  * and whose Date is at or after `since` (a Date). Returns null when there is none.
@@ -64,7 +74,7 @@ export function findEmailLink(mboxText, { contains, urlPrefix, since }) {
     const links = textParts(headers, body)
       .flatMap((text) => text.match(/https?:\/\/[^\s"'<>)]+/gu) ?? [])
       .map((link) => link.replace(/&amp;/gu, '&'))
-      .filter((link) => link.startsWith(urlPrefix));
+      .filter((link) => isUnderPrefix(link, urlPrefix));
     if (links.length > 0 && (best === null || sentAt >= best.sentAt)) {
       best = { sentAt, link: links[0] };
     }
