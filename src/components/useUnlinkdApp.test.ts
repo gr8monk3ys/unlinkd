@@ -1,5 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as audit from '../core/audit';
 import { appendAuditRecord, getAuditStorageKey, type AuditAnchor } from '../core/audit';
 import { decryptJson, encryptJson } from '../core/crypto';
 import { createEmptyVault, getVaultStorageKey, saveVault, type VaultStateV1 } from '../core/vault';
@@ -54,7 +55,10 @@ const otherTabIdentifier = (vault: VaultStateV1) => ({
   createdAt: new Date().toISOString()
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe('useUnlinkdApp audit anchor across tabs', () => {
   it('does not write a stale vault snapshot over another tab\'s save when auditing', async () => {
@@ -139,6 +143,46 @@ describe('useUnlinkdApp audit anchor across tabs', () => {
     await act(() => result.current.handleVerifyAudit());
 
     expect(result.current.auditError).toBeNull();
+  });
+
+  it('keeps the warning a save conflict raised while an audit record was being written', async () => {
+    const { result } = await unlockedApp();
+    await act(() => result.current.handleAddIdentifier('email', 'a@example.com', false));
+
+    // Another tab's vault remembers more audit records than the log now holds.
+    await otherTabSaves((vault) => ({ ...vault, auditAnchor: { count: 5, headHash: 'gone' } }));
+    // Audit-only action: the record is appended, then saving the new anchor loses to the other tab.
+    await act(() => result.current.handleAddIdentifier('email', 'a@example.com', false));
+
+    expect(result.current.auditError).toMatch(TAMPER);
+  });
+
+  it('a check that began before the log was rolled back does not clear the warning raised after', async () => {
+    const { result } = await unlockedApp();
+    await act(() => result.current.handleAddIdentifier('email', 'a@example.com', false));
+    const afterOne = localStorage.getItem(getAuditStorageKey())!;
+    await act(() => result.current.handleAddIdentifier('email', 'b@example.com', false));
+
+    // The re-read started by another tab's save loads the sound log, then waits.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const loadAuditRecords = audit.loadAuditRecords;
+    const spy = vi.spyOn(audit, 'loadAuditRecords').mockImplementationOnce(async (passphrase) => {
+      const records = await loadAuditRecords(passphrase);
+      await held;
+      return records;
+    });
+    await otherTabSaves((vault) => vault);
+    otherTabBroadcasts();
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+
+    localStorage.setItem(getAuditStorageKey(), afterOne);
+    await act(() => result.current.handleAddIdentifier('email', 'a@example.com', false));
+    expect(result.current.auditError).toMatch(TAMPER);
+
+    release();
+    await waitFor(() => expect(result.current.notice).toBe(PICKED_UP));
+    expect(result.current.auditError).toMatch(TAMPER);
   });
 
   it.each(['vault-changed event', 'save conflict'])(

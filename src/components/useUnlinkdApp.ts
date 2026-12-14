@@ -190,6 +190,10 @@ export function useUnlinkdApp() {
   // as the vault stored it, so working on does not re-anchor the tampered log
   // and erase the evidence on the next unlock.
   const auditTamperedRef = useRef(false);
+  // Counts every audit write, re-check and lock. A re-check that finds a newer
+  // one happened while it was reading drops its result, so a verdict on an
+  // older state of the log never replaces a newer one.
+  const auditEpochRef = useRef(0);
   // The last vault known to be in storage, for `audit` to rewrite with the new anchor.
   const storedVaultRef = useRef<VaultStateV1 | null>(null);
 
@@ -326,7 +330,8 @@ export function useUnlinkdApp() {
         if (reloaded) {
           setVault(reloaded);
           storedVaultRef.current = reloaded;
-          await recheckAudit(passphrase, commitmentOf(reloaded));
+          auditCommitmentRef.current = commitmentOf(reloaded);
+          await recheckAudit(passphrase);
         }
         setError(`${caught.message} Your last change was not saved.`);
         return false;
@@ -342,6 +347,7 @@ export function useUnlinkdApp() {
     resetVaultSyncState();
     auditCommitmentRef.current = noAuditCommitment;
     auditTamperedRef.current = false;
+    auditEpochRef.current += 1;
     storedVaultRef.current = null;
     setVault(null);
     setIsUnlocked(false);
@@ -399,7 +405,8 @@ export function useUnlinkdApp() {
           // older anchor) back over the other tab's.
           setVault(reloaded);
           storedVaultRef.current = reloaded;
-          await recheckAudit(passphrase, commitmentOf(reloaded));
+          auditCommitmentRef.current = commitmentOf(reloaded);
+          await recheckAudit(passphrase);
           setNotice('Picked up changes made in another tab.');
         }
       })();
@@ -434,15 +441,23 @@ export function useUnlinkdApp() {
   }, [isUnlocked]);
 
   /**
-   * Checks the audit log against a commitment the vault holds, and sets the
-   * warning, the tampered flag and the commitment from the result. Runs at
-   * unlock, on Verify Audit Chain, and whenever this tab re-reads a vault
-   * another tab saved, so a warning never outlives a repair and a repair is
-   * never overwritten by the commitment of the vault it replaced.
+   * Checks the audit log against the commitment the stored vault holds, and
+   * sets the warning and the tampered flag from the result. Runs at unlock, on
+   * Verify Audit Chain, and whenever this tab re-reads a vault another tab
+   * saved (the caller takes that vault's commitment first), so a warning never
+   * outlives a repair and a repair is never overwritten by the commitment of
+   * the vault it replaced.
    * Returns the records when the log is sound, otherwise null.
    */
-  async function recheckAudit(pass: string, commitment: AuditCommitment): Promise<AuditRecord[] | null> {
+  async function recheckAudit(pass: string): Promise<AuditRecord[] | null> {
+    const epoch = (auditEpochRef.current += 1);
+    const commitment = auditCommitmentRef.current;
     const auditRecords = await loadAuditRecords(pass);
+    const intact = auditRecords !== null && (await verifyAuditChain(pass));
+    if (epoch !== auditEpochRef.current) {
+      return null;
+    }
+
     setAuditCount(auditRecords?.length ?? 0);
 
     // The per-record HMAC chain only proves the records present are
@@ -453,7 +468,7 @@ export function useUnlinkdApp() {
     let problem: string | null = null;
     if (!auditRecords) {
       problem = 'Unable to unlock audit log with the provided passphrase.';
-    } else if (!(await verifyAuditChain(pass))) {
+    } else if (!intact) {
       problem = 'Audit log integrity check failed — records may have been altered.';
     } else if (
       !(commitment.auditAnchor
@@ -463,7 +478,6 @@ export function useUnlinkdApp() {
       problem = auditTamperMessage;
     }
 
-    auditCommitmentRef.current = commitment;
     auditTamperedRef.current = problem !== null;
     setAuditError(problem);
     return problem === null ? auditRecords : null;
@@ -472,7 +486,8 @@ export function useUnlinkdApp() {
   async function loadAuditCount(pass: string, vaultSnapshot: VaultStateV1): Promise<void> {
     storedVaultRef.current = vaultSnapshot;
 
-    const auditRecords = await recheckAudit(pass, commitmentOf(vaultSnapshot));
+    auditCommitmentRef.current = commitmentOf(vaultSnapshot);
+    const auditRecords = await recheckAudit(pass);
     if (!auditRecords) {
       return;
     }
@@ -580,6 +595,7 @@ export function useUnlinkdApp() {
       return;
     }
 
+    auditEpochRef.current += 1;
     const appended = await appendAuditRecord(
       action,
       details,
@@ -609,7 +625,11 @@ export function useUnlinkdApp() {
     if (storedVaultRef.current) {
       await persist(storedVaultRef.current);
     }
-    setAuditError(null);
+    // A save that lost to another tab re-checked the log against that tab's
+    // vault, and may have raised the warning.
+    if (!auditTamperedRef.current) {
+      setAuditError(null);
+    }
     setAuditCount(appended.anchor.count);
   }
 
@@ -1318,7 +1338,7 @@ export function useUnlinkdApp() {
     }
 
     await withBusy(async () => {
-      await recheckAudit(passphrase, auditCommitmentRef.current);
+      await recheckAudit(passphrase);
     });
   }
 
