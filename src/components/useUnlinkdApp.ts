@@ -167,6 +167,13 @@ type AuditCommitment = Pick<VaultStateV1, 'auditAnchor' | 'auditChainTip'>;
 
 const noAuditCommitment: AuditCommitment = { auditAnchor: null, auditChainTip: null };
 
+const auditTamperMessage =
+  "Audit log appears to have been truncated, reset or replaced — it no longer matches the vault's recorded history.";
+
+function commitmentOf(vault: VaultStateV1): AuditCommitment {
+  return { auditAnchor: vault.auditAnchor, auditChainTip: vault.auditChainTip };
+}
+
 function activePersona(vault: VaultStateV1): Persona {
   return vault.personas.find((persona) => persona.id === vault.activePersonaId) ?? vault.personas[0]!;
 }
@@ -318,6 +325,9 @@ export function useUnlinkdApp() {
         if (reloaded) {
           setVault(reloaded);
           storedVaultRef.current = reloaded;
+          if (!auditTamperedRef.current) {
+            auditCommitmentRef.current = commitmentOf(reloaded);
+          }
         }
         setError(`${caught.message} Your last change was not saved.`);
         return false;
@@ -385,7 +395,14 @@ export function useUnlinkdApp() {
       void (async () => {
         const reloaded = await loadVault(passphrase);
         if (reloaded) {
+          // Everything `persist` and `audit` write from must be the state just
+          // read, or the next save would put this tab's older copy (and an
+          // older anchor) back over the other tab's.
           setVault(reloaded);
+          storedVaultRef.current = reloaded;
+          if (!auditTamperedRef.current) {
+            auditCommitmentRef.current = commitmentOf(reloaded);
+          }
           setNotice('Picked up changes made in another tab.');
         }
       })();
@@ -423,10 +440,7 @@ export function useUnlinkdApp() {
     storedVaultRef.current = vaultSnapshot;
 
     function flagTampered(message: string): void {
-      auditCommitmentRef.current = {
-        auditAnchor: vaultSnapshot.auditAnchor,
-        auditChainTip: vaultSnapshot.auditChainTip
-      };
+      auditCommitmentRef.current = commitmentOf(vaultSnapshot);
       auditTamperedRef.current = true;
       setAuditError(message);
     }
@@ -457,9 +471,7 @@ export function useUnlinkdApp() {
       ? auditAnchorMatches(vaultSnapshot.auditAnchor, auditRecords)
       : auditChainTipMatches(vaultSnapshot.auditChainTip, auditRecords);
     if (!anchored) {
-      flagTampered(
-        "Audit log appears to have been truncated, reset or replaced — it no longer matches the vault's recorded history."
-      );
+      flagTampered(auditTamperMessage);
       return;
     }
 
@@ -569,10 +581,20 @@ export function useUnlinkdApp() {
       return;
     }
 
-    const appended = await appendAuditRecord(action, details, passphrase);
+    const appended = await appendAuditRecord(
+      action,
+      details,
+      passphrase,
+      auditTamperedRef.current ? null : auditCommitmentRef.current.auditAnchor
+    );
     if (!appended) {
       setAuditError('Unable to write audit record.');
       return;
+    }
+
+    if (!appended.anchorMatched) {
+      auditTamperedRef.current = true;
+      setAuditError(auditTamperMessage);
     }
 
     if (auditTamperedRef.current) {

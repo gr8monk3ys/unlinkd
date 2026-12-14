@@ -1,0 +1,122 @@
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { appendAuditRecord, getAuditStorageKey, type AuditAnchor } from '../core/audit';
+import { decryptJson, encryptJson } from '../core/crypto';
+import { createEmptyVault, getVaultStorageKey, saveVault, type VaultStateV1 } from '../core/vault';
+import { useUnlinkdApp } from './useUnlinkdApp';
+
+const STRONG = 'correct-horse-staple-9';
+const TAMPER = /audit log appears to have been truncated, reset or replaced/i;
+const PICKED_UP = 'Picked up changes made in another tab.';
+
+async function unlockedApp() {
+  await saveVault(createEmptyVault(), STRONG);
+  const hook = renderHook(() => useUnlinkdApp());
+  act(() => hook.result.current.setPassphrase(STRONG));
+  await act(() => hook.result.current.handleUnlock());
+  await waitFor(() => expect(hook.result.current.isUnlocked).toBe(true));
+  return hook;
+}
+
+async function storedVault(): Promise<VaultStateV1> {
+  const raw = localStorage.getItem(getVaultStorageKey())!;
+  return (await decryptJson(JSON.parse(raw), STRONG)) as VaultStateV1;
+}
+
+/**
+ * What another tab's save looks like from here: new ciphertext in storage that
+ * this tab has not read yet. Written without touching this module's CAS token,
+ * which in a real second tab would be a separate variable.
+ */
+async function otherTabSaves(change: (vault: VaultStateV1) => VaultStateV1): Promise<void> {
+  const next = change(await storedVault());
+  localStorage.setItem(getVaultStorageKey(), JSON.stringify(await encryptJson(next, STRONG)));
+}
+
+function otherTabBroadcasts(): void {
+  const channel = new BroadcastChannel('unlinkd.vault.sync');
+  channel.postMessage({ kind: 'vault-changed', origin: 'other-tab' });
+  channel.close();
+}
+
+async function otherTabAppendsAudit(): Promise<AuditAnchor> {
+  const appended = await appendAuditRecord('settings_updated', 'other-tab', STRONG);
+  return appended!.anchor;
+}
+
+const otherTabIdentifier = (vault: VaultStateV1) => ({
+  id: 'from-other-tab',
+  personaId: vault.activePersonaId,
+  type: 'email' as const,
+  value: 'other@example.com',
+  sensitivity: 2 as const,
+  consent: true,
+  createdAt: new Date().toISOString()
+});
+
+afterEach(() => cleanup());
+
+describe('useUnlinkdApp audit anchor across tabs', () => {
+  it('does not write a stale vault snapshot over another tab\'s save when auditing', async () => {
+    const { result } = await unlockedApp();
+    await act(() => result.current.handleAddIdentifier('email', 'a@example.com', false));
+
+    await otherTabSaves((vault) => ({ ...vault, identifiers: [...vault.identifiers, otherTabIdentifier(vault)] }));
+    otherTabBroadcasts();
+    await waitFor(() => expect(result.current.notice).toBe(PICKED_UP));
+
+    // Audit-only action: saves nothing of its own except the new anchor.
+    await act(() => result.current.handleAddIdentifier('email', 'a@example.com', false));
+
+    expect((await storedVault()).identifiers.map((item) => item.id)).toContain('from-other-tab');
+  });
+
+  it.each(['vault-changed event', 'save conflict'])(
+    'does not lower the stored anchor after another tab raised it (%s)',
+    async (via) => {
+      const { result } = await unlockedApp();
+      await act(() => result.current.handleAddIdentifier('email', 'a@example.com', false));
+
+      const raised = await otherTabAppendsAudit();
+      await otherTabSaves((vault) => ({ ...vault, auditAnchor: raised }));
+
+      if (via === 'vault-changed event') {
+        otherTabBroadcasts();
+        await waitFor(() => expect(result.current.notice).toBe(PICKED_UP));
+      } else {
+        // First save loses the compare-and-swap and reloads; the retry is the user's next action.
+        await act(() => result.current.handleSetActivePersona(result.current.vault!.activePersonaId));
+        expect(result.current.error).toMatch(/Another tab changed this vault/);
+      }
+      await act(() => result.current.handleSetActivePersona(result.current.vault!.activePersonaId));
+
+      expect((await storedVault()).auditAnchor).toEqual(raised);
+    }
+  );
+
+  it('accepts a chain another tab already extended, without a warning, and anchors past it', async () => {
+    const { result } = await unlockedApp();
+    await act(() => result.current.handleAddIdentifier('email', 'a@example.com', false));
+    await otherTabAppendsAudit();
+
+    await act(() => result.current.handleAddIdentifier('email', 'b@example.com', false));
+
+    expect(result.current.auditError).toBeNull();
+    expect((await storedVault()).auditAnchor?.count).toBe(3);
+  });
+
+  it('flags an audit blob rolled back while unlocked instead of re-anchoring on it', async () => {
+    const { result } = await unlockedApp();
+    await act(() => result.current.handleAddIdentifier('email', 'a@example.com', false));
+    const afterOne = localStorage.getItem(getAuditStorageKey())!;
+    await act(() => result.current.handleAddIdentifier('email', 'b@example.com', false));
+    const anchored = (await storedVault()).auditAnchor;
+    expect(anchored?.count).toBe(2);
+
+    localStorage.setItem(getAuditStorageKey(), afterOne);
+    await act(() => result.current.handleAddIdentifier('email', 'c@example.com', false));
+
+    expect(result.current.auditError).toMatch(TAMPER);
+    expect((await storedVault()).auditAnchor).toEqual(anchored);
+  });
+});

@@ -159,12 +159,20 @@ export interface AuditAppendResult {
   record: AuditRecord;
   /** The anchor of the chain including `record`, for the caller to commit to the vault. */
   anchor: AuditAnchor;
+  /**
+   * False when the chain this record was appended to no longer extends the
+   * `expected` anchor, i.e. the audit blob was truncated, rolled back or
+   * replaced since the caller last verified it. `anchor` must not then be
+   * committed: it would replace the evidence.
+   */
+  anchorMatched: boolean;
 }
 
 export async function appendAuditRecord(
   action: AuditAction,
   details: string,
-  passphrase: string
+  passphrase: string,
+  expected: AuditAnchor | null = null
 ): Promise<AuditAppendResult | null> {
   // The log is an append-only chain stored as one blob, so a concurrent append
   // in another tab would otherwise be silently dropped (and the shortened chain
@@ -207,7 +215,11 @@ export async function appendAuditRecord(
     } catch {
       return null;
     }
-    return { record, anchor: { count: next.records.length, headHash: record.hash } };
+    return {
+      record,
+      anchor: { count: next.records.length, headHash: record.hash },
+      anchorMatched: expected === null || auditAnchorMatches(expected, envelope.records)
+    };
   }
 
   return null;
