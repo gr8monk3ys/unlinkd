@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AuditChainTip } from './audit';
+import type { AuditAnchor, AuditChainTip } from './audit';
 import { decryptJson, encryptJson, needsKdfUpgrade } from './crypto';
 import type { Account, ConnectorInstance, Identifier, Persona, RiskFinding } from './types';
 import { isRecord, nowIso } from './utils';
@@ -24,11 +24,16 @@ export interface VaultStateV1 {
   findings: RiskFinding[];
   settings: VaultSettings;
   /**
-   * Tip of the audit chain as of the last time this vault was saved, used to
-   * detect wholesale deletion/replacement of the (separately stored) audit
-   * blob. See `core/audit.ts#auditChainTipMatches`. Null before the first
-   * audit record is ever written, or for vaults saved before this field
-   * existed.
+   * Count and head MAC of the audit chain as of the last audit append, used to
+   * detect truncation, rollback, deletion or replacement of the (separately
+   * stored) audit blob. See `core/audit.ts#auditAnchorMatches`. Null for a
+   * vault whose audit log has never been anchored (new, or from before this
+   * field existed): the first unlock adopts whatever chain it finds.
+   */
+  auditAnchor: AuditAnchor | null;
+  /**
+   * Tip written by versions that predate `auditAnchor`. Read-only: it is only
+   * consulted when `auditAnchor` is null, and every save writes it as null.
    */
   auditChainTip: AuditChainTip | null;
 }
@@ -139,6 +144,14 @@ const auditChainTipSchema = z
   .nullable()
   .optional();
 
+const auditAnchorSchema = z
+  .object({
+    count: z.number().int().nonnegative(),
+    headHash: z.string().nullable()
+  })
+  .nullable()
+  .optional();
+
 const vaultSchemaV1 = z.object({
   version: z.literal(1),
   savedAt: z.string(),
@@ -149,6 +162,7 @@ const vaultSchemaV1 = z.object({
   connectorInstances: z.array(connectorInstanceSchema),
   findings: z.array(findingSchema),
   settings: settingsSchema,
+  auditAnchor: auditAnchorSchema,
   auditChainTip: auditChainTipSchema
 });
 
@@ -169,6 +183,7 @@ export function createEmptyVault(): VaultStateV1 {
     connectorInstances: [],
     findings: [],
     settings: {},
+    auditAnchor: null,
     auditChainTip: null
   };
 }
@@ -217,6 +232,7 @@ function normalizeVault(value: ParsedVault): VaultStateV1 {
     connectorInstances,
     findings,
     settings: value.settings ?? {},
+    auditAnchor: value.auditAnchor ?? null,
     auditChainTip: value.auditChainTip ?? null
   };
 }

@@ -155,11 +155,25 @@ export async function loadAuditRecords(passphrase: string): Promise<AuditRecord[
   return envelope ? envelope.records : null;
 }
 
+export interface AuditAppendResult {
+  record: AuditRecord;
+  /** The anchor of the chain including `record`, for the caller to commit to the vault. */
+  anchor: AuditAnchor;
+  /**
+   * False when the chain this record was appended to no longer extends the
+   * `expected` anchor, i.e. the audit blob was truncated, rolled back or
+   * replaced since the caller last verified it. `anchor` must not then be
+   * committed: it would replace the evidence.
+   */
+  anchorMatched: boolean;
+}
+
 export async function appendAuditRecord(
   action: AuditAction,
   details: string,
-  passphrase: string
-): Promise<AuditRecord | null> {
+  passphrase: string,
+  expected: AuditAnchor | null = null
+): Promise<AuditAppendResult | null> {
   // The log is an append-only chain stored as one blob, so a concurrent append
   // in another tab would otherwise be silently dropped (and the shortened chain
   // would still verify). Detect the race and rebuild the record on top of the
@@ -201,7 +215,11 @@ export async function appendAuditRecord(
     } catch {
       return null;
     }
-    return record;
+    return {
+      record,
+      anchor: { count: next.records.length, headHash: record.hash },
+      anchorMatched: expected === null || auditAnchorMatches(expected, envelope.records)
+    };
   }
 
   return null;
@@ -242,34 +260,53 @@ export async function verifyAuditChain(passphrase: string): Promise<boolean> {
   return true;
 }
 
+/**
+ * Commitment to the audit chain stored inside the encrypted vault: how many
+ * records it holds and the MAC of the last one (`null` when empty). The audit
+ * log is a separate blob, and a shorter or replaced chain still verifies on its
+ * own, so deleting or rolling back that blob is only detectable by comparing it
+ * to something the attacker cannot rewrite without the passphrase: this anchor.
+ */
+export interface AuditAnchor {
+  count: number;
+  headHash: string | null;
+}
+
+export function computeAuditAnchor(records: AuditRecord[]): AuditAnchor {
+  return { count: records.length, headHash: records[records.length - 1]?.hash ?? null };
+}
+
+/**
+ * True when `records` (already HMAC-verified) still contain the anchored
+ * prefix: at least `count` records, with the record at `count - 1` carrying the
+ * anchored head hash. A chain longer than the anchor is accepted because the
+ * audit blob and the vault are written separately, so a crash between the two
+ * leaves the chain ahead; nobody without the passphrase can extend a chain, so
+ * every record past the anchored prefix is genuine. A shorter chain (truncation,
+ * rollback, deletion) or one with a different head (replacement) is rejected.
+ */
+export function auditAnchorMatches(anchor: AuditAnchor, records: AuditRecord[]): boolean {
+  if (records.length < anchor.count) {
+    return false;
+  }
+
+  return computeAuditAnchor(records.slice(0, anchor.count)).headHash === anchor.headHash;
+}
+
+/**
+ * Tip (id + hash of the newest record) that vaults saved by earlier versions
+ * remember instead of an anchor. Read only, to keep checking those vaults until
+ * their first unlock under an anchor-aware version replaces it.
+ */
 export interface AuditChainTip {
   id: string;
   hash: string;
 }
 
 /**
- * The tip (id + hash of the most recent record) of the current audit chain, or
- * null if the chain is empty. The vault stores this commitment separately from
- * the audit log itself so that wholesale deletion or replacement of the audit
- * blob — an attack the per-record HMAC chain alone cannot catch, since an
- * empty/replaced log is still internally consistent — can be detected on the
- * next unlock. See `auditChainTipMatches`.
- */
-export function computeAuditChainTip(records: AuditRecord[]): AuditChainTip | null {
-  if (records.length === 0) {
-    return null;
-  }
-
-  const last = records[records.length - 1]!;
-  return { id: last.id, hash: last.hash };
-}
-
-/**
- * Checks a previously-committed chain tip (as stored in the vault) against the
- * current audit records. The log is append-only, so a genuinely committed tip
- * must still appear somewhere in the current chain. If it is missing, the
- * audit blob was deleted, truncated, or replaced independently of the vault
- * that remembered it — the deletion is the tamper signal, not a hash mismatch.
+ * A genuinely committed tip must still appear somewhere in the current chain;
+ * if it is missing, the audit blob was deleted, truncated, or replaced
+ * independently of the vault that remembered it.
  */
 export function auditChainTipMatches(tip: AuditChainTip | null, records: AuditRecord[]): boolean {
   if (!tip) {

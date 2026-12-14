@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { appendAuditRecord, auditChainTipMatches, computeAuditChainTip, loadAuditRecords, verifyAuditChain } from './audit';
+import {
+  appendAuditRecord,
+  auditAnchorMatches,
+  auditChainTipMatches,
+  computeAuditAnchor,
+  loadAuditRecords,
+  verifyAuditChain,
+  type AuditRecord
+} from './audit';
 import { encryptJson, sha256Hex } from './crypto';
 
 const AUDIT_KEY = 'unlinkd.audit.v1';
@@ -85,19 +93,6 @@ describe('audit', () => {
 });
 
 describe('audit chain tip (wholesale-deletion detection)', () => {
-  it('computes null for an empty chain', () => {
-    expect(computeAuditChainTip([])).toBeNull();
-  });
-
-  it('computes the id/hash of the last record', async () => {
-    await appendAuditRecord('identifier_added', 'email:hash', 'passphrase');
-    await appendAuditRecord('identifier_rejected', 'duplicate', 'passphrase');
-    const records = (await loadAuditRecords('passphrase'))!;
-
-    const tip = computeAuditChainTip(records);
-    expect(tip).toEqual({ id: records[1]!.id, hash: records[1]!.hash });
-  });
-
   it('treats a null (never-committed) tip as a match against anything, including an empty chain', () => {
     expect(auditChainTipMatches(null, [])).toBe(true);
   });
@@ -105,7 +100,7 @@ describe('audit chain tip (wholesale-deletion detection)', () => {
   it('matches when the committed record is still present, even after later appends', async () => {
     await appendAuditRecord('identifier_added', 'email:hash', 'passphrase');
     const firstBatch = (await loadAuditRecords('passphrase'))!;
-    const tip = computeAuditChainTip(firstBatch)!;
+    const tip = { id: firstBatch[0]!.id, hash: firstBatch[0]!.hash };
 
     await appendAuditRecord('identifier_added', 'phone:hash', 'passphrase');
     const grown = (await loadAuditRecords('passphrase'))!;
@@ -116,7 +111,7 @@ describe('audit chain tip (wholesale-deletion detection)', () => {
   it('fails to match once the committed record is gone (wholesale deletion of the audit blob)', async () => {
     await appendAuditRecord('identifier_added', 'email:hash', 'passphrase');
     const records = (await loadAuditRecords('passphrase'))!;
-    const tip = computeAuditChainTip(records)!;
+    const tip = { id: records[0]!.id, hash: records[0]!.hash };
 
     // Attacker deletes the whole audit blob independent of the vault; the log
     // restarts empty. The per-record HMAC chain is trivially "intact" (there
@@ -127,9 +122,60 @@ describe('audit chain tip (wholesale-deletion detection)', () => {
   it('fails to match against a differently-forged log even if it is the same length', async () => {
     await appendAuditRecord('identifier_added', 'email:hash', 'passphrase');
     const records = (await loadAuditRecords('passphrase'))!;
-    const tip = computeAuditChainTip(records)!;
+    const tip = { id: records[0]!.id, hash: records[0]!.hash };
 
     const forged = [{ ...records[0]!, id: 'forged-id', hash: 'forged-hash' }];
     expect(auditChainTipMatches(tip, forged)).toBe(false);
+  });
+});
+
+describe('audit anchor (truncation / rollback detection)', () => {
+  async function buildChain(length: number, passphrase = 'passphrase'): Promise<AuditRecord[]> {
+    localStorage.removeItem(AUDIT_KEY);
+    for (let index = 0; index < length; index += 1) {
+      await appendAuditRecord('identifier_added', `email:${index}`, passphrase);
+    }
+    return (await loadAuditRecords(passphrase))!;
+  }
+
+  it('returns the anchor of the grown chain from every append', async () => {
+    for (let expected = 1; expected <= 3; expected += 1) {
+      const result = await appendAuditRecord('identifier_added', `email:${expected}`, 'passphrase');
+      const records = (await loadAuditRecords('passphrase'))!;
+      expect(result!.anchor).toEqual({ count: expected, headHash: records[expected - 1]!.hash });
+      expect(result!.record).toEqual(records[expected - 1]);
+    }
+  });
+
+  it('anchors an empty chain at count 0', () => {
+    expect(computeAuditAnchor([])).toEqual({ count: 0, headHash: null });
+  });
+
+  it('matches exactly when the chain still extends the anchored prefix, for every anchor/chain length pair', async () => {
+    const full = await buildChain(5);
+    for (let anchored = 0; anchored <= 5; anchored += 1) {
+      const anchor = computeAuditAnchor(full.slice(0, anchored));
+      for (let present = 0; present <= 5; present += 1) {
+        // Chain at or beyond the anchor is a crash-before-commit or a normal
+        // later append; a chain shorter than the anchor is truncation/rollback.
+        expect(auditAnchorMatches(anchor, full.slice(0, present))).toBe(present >= anchored);
+      }
+    }
+  });
+
+  it('rejects a different valid chain of equal or greater length', async () => {
+    const original = await buildChain(3);
+    const other = await buildChain(5);
+    for (let anchored = 1; anchored <= 3; anchored += 1) {
+      const anchor = computeAuditAnchor(original.slice(0, anchored));
+      expect(auditAnchorMatches(anchor, other.slice(0, 3))).toBe(false);
+      expect(auditAnchorMatches(anchor, other)).toBe(false);
+    }
+  });
+
+  it('rejects any non-empty anchor against a deleted (empty) chain', async () => {
+    const full = await buildChain(2);
+    expect(auditAnchorMatches(computeAuditAnchor(full), [])).toBe(false);
+    expect(auditAnchorMatches(computeAuditAnchor([]), [])).toBe(true);
   });
 });

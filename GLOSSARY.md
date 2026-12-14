@@ -68,8 +68,8 @@ _Avoid_: Attachment, proof file
 The HMAC-chained, append-only record of every action taken, verified on unlock.
 _Avoid_: History, activity log
 
-**Audit chain tip**:
-The hash of the latest audit record, stored in the vault so wholesale deletion of the audit log is detected.
+**Audit anchor**:
+The record count and head hash of the audit log, stored in the vault so truncation, rollback, deletion or replacement of the audit log is detected on unlock.
 _Avoid_: Checkpoint
 
 **Vault**:
