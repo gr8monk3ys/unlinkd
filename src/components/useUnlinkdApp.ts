@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   appendAuditRecord,
+  auditAnchorMatches,
   auditChainTipMatches,
-  computeAuditChainTip,
+  computeAuditAnchor,
   loadAuditRecords,
-  verifyAuditChain,
-  type AuditChainTip
+  verifyAuditChain
 } from '../core/audit';
 import { createAgentJobV1, parseAgentResultsV1 } from '../core/agent';
 import { exportBackup, importBackup, wipeAllData } from '../core/backup';
@@ -163,6 +163,10 @@ function downloadJsonFile(filename: string, value: unknown): void {
   downloadTextFile(filename, JSON.stringify(value, null, 2));
 }
 
+type AuditCommitment = Pick<VaultStateV1, 'auditAnchor' | 'auditChainTip'>;
+
+const noAuditCommitment: AuditCommitment = { auditAnchor: null, auditChainTip: null };
+
 function activePersona(vault: VaultStateV1): Persona {
   return vault.personas.find((persona) => persona.id === vault.activePersonaId) ?? vault.personas[0]!;
 }
@@ -170,10 +174,16 @@ function activePersona(vault: VaultStateV1): Persona {
 
 export function useUnlinkdApp() {
   const busyRef = useRef(false);
-  // Tracks the audit chain tip so `persist` can commit it into the vault
-  // without re-decrypting the audit log on every save (see `audit` and
-  // `loadAuditCount` below, which are the only places that update it).
-  const auditChainTipRef = useRef<AuditChainTip | null>(null);
+  // What `persist` writes into the vault as the audit anchor, kept here so a
+  // save never has to re-decrypt the audit log. Only `audit` and
+  // `loadAuditCount` below change it.
+  const auditCommitmentRef = useRef<AuditCommitment>(noAuditCommitment);
+  // Set when the audit log failed its unlock checks. The commitment then stays
+  // as the vault stored it, so working on does not re-anchor the tampered log
+  // and erase the evidence on the next unlock.
+  const auditTamperedRef = useRef(false);
+  // The last vault known to be in storage, for `audit` to rewrite with the new anchor.
+  const storedVaultRef = useRef<VaultStateV1 | null>(null);
 
   const [tab, setTab] = useState<Tab>('dashboard');
 
@@ -291,11 +301,11 @@ export function useUnlinkdApp() {
     }
 
     try {
-      // Commit the current audit chain tip alongside the vault. This is the
-      // only way a wholesale deletion/replacement of the (separately stored)
-      // audit blob can be detected later — see loadAuditCount below and
-      // core/audit.ts#auditChainTipMatches.
-      await saveVault({ ...next, auditChainTip: auditChainTipRef.current }, passphrase);
+      // Commit the audit anchor alongside the vault: it is what lets a later
+      // unlock notice that the (separately stored) audit blob was truncated,
+      // rolled back or replaced. See loadAuditCount and core/audit.ts#auditAnchorMatches.
+      await saveVault({ ...next, ...auditCommitmentRef.current }, passphrase);
+      storedVaultRef.current = next;
       // Let peer tabs re-read immediately instead of drifting until they
       // conflict on their own next write.
       broadcastVaultChanged();
@@ -307,6 +317,7 @@ export function useUnlinkdApp() {
         const reloaded = await loadVault(passphrase);
         if (reloaded) {
           setVault(reloaded);
+          storedVaultRef.current = reloaded;
         }
         setError(`${caught.message} Your last change was not saved.`);
         return false;
@@ -320,6 +331,9 @@ export function useUnlinkdApp() {
 
   function lockVault(reason?: string): void {
     resetVaultSyncState();
+    auditCommitmentRef.current = noAuditCommitment;
+    auditTamperedRef.current = false;
+    storedVaultRef.current = null;
     setVault(null);
     setIsUnlocked(false);
     setPassphrase('');
@@ -406,33 +420,60 @@ export function useUnlinkdApp() {
   }, [isUnlocked]);
 
   async function loadAuditCount(pass: string, vaultSnapshot: VaultStateV1): Promise<void> {
+    storedVaultRef.current = vaultSnapshot;
+
+    function flagTampered(message: string): void {
+      auditCommitmentRef.current = {
+        auditAnchor: vaultSnapshot.auditAnchor,
+        auditChainTip: vaultSnapshot.auditChainTip
+      };
+      auditTamperedRef.current = true;
+      setAuditError(message);
+    }
+
     const auditRecords = await loadAuditRecords(pass);
     if (!auditRecords) {
-      setAuditError('Unable to unlock audit log with the provided passphrase.');
+      flagTampered('Unable to unlock audit log with the provided passphrase.');
       setAuditCount(0);
       return;
     }
 
     setAuditCount(auditRecords.length);
-    auditChainTipRef.current = computeAuditChainTip(auditRecords);
 
     // Passively verify integrity on unlock. Previously verification only ran on
     // an explicit button click, so a tampered chain went unnoticed in normal use.
     const intact = await verifyAuditChain(pass);
     if (!intact) {
-      setAuditError('Audit log integrity check failed — records may have been altered.');
+      flagTampered('Audit log integrity check failed — records may have been altered.');
       return;
     }
 
     // The per-record HMAC chain only proves the records present are
-    // untampered; it can't notice that the whole log was deleted and started
-    // over. Cross-check against the tip the vault remembered.
-    if (!auditChainTipMatches(vaultSnapshot.auditChainTip, auditRecords)) {
-      setAuditError("Audit log appears to have been reset or deleted — it no longer matches the vault's recorded history.");
+    // untampered; a shorter or replaced chain still verifies. Cross-check what
+    // the vault committed. A vault with no anchor yet (new, or saved by an
+    // older version) falls back to the older tip check if it has one, and
+    // otherwise trusts the chain it finds (trust on first use).
+    const anchored = vaultSnapshot.auditAnchor
+      ? auditAnchorMatches(vaultSnapshot.auditAnchor, auditRecords)
+      : auditChainTipMatches(vaultSnapshot.auditChainTip, auditRecords);
+    if (!anchored) {
+      flagTampered(
+        "Audit log appears to have been truncated, reset or replaced — it no longer matches the vault's recorded history."
+      );
       return;
     }
 
+    auditTamperedRef.current = false;
     setAuditError(null);
+
+    // Re-anchor on the chain as it is now. This adopts a legacy vault's chain
+    // and finishes an append whose anchor write was cut short.
+    const current = computeAuditAnchor(auditRecords);
+    auditCommitmentRef.current = { auditAnchor: current, auditChainTip: null };
+    const stored = vaultSnapshot.auditAnchor;
+    if (stored?.count !== current.count || stored?.headHash !== current.headHash) {
+      await persist(vaultSnapshot);
+    }
   }
 
   async function handleUnlock(): Promise<void> {
@@ -503,7 +544,7 @@ export function useUnlinkdApp() {
       setIsUnlocked(true);
       setVaultPresent(true);
       setAuditCount(0);
-      auditChainTipRef.current = null;
+      storedVaultRef.current = empty;
       setShowOnboarding(true);
     });
   }
@@ -518,7 +559,6 @@ export function useUnlinkdApp() {
         return;
       }
 
-      auditChainTipRef.current = null;
       lockVault('All local data has been wiped from this device.');
       setVaultPresent(false);
     });
@@ -529,17 +569,27 @@ export function useUnlinkdApp() {
       return;
     }
 
-    const record = await appendAuditRecord(action, details, passphrase);
-    if (!record) {
+    const appended = await appendAuditRecord(action, details, passphrase);
+    if (!appended) {
       setAuditError('Unable to write audit record.');
       return;
     }
 
-    // Cheap: reuse the id/hash already computed by appendAuditRecord instead of
-    // re-decrypting the audit log to recompute the tip.
-    auditChainTipRef.current = { id: record.id, hash: record.hash };
+    if (auditTamperedRef.current) {
+      setAuditCount(appended.anchor.count);
+      return;
+    }
+
+    // The audit blob is written first, so a crash before this write leaves the
+    // chain ahead of the vault's anchor, which unlock accepts and repairs. The
+    // reverse order would leave an anchor ahead of the chain, which is
+    // indistinguishable from truncation.
+    auditCommitmentRef.current = { auditAnchor: appended.anchor, auditChainTip: null };
+    if (storedVaultRef.current) {
+      await persist(storedVaultRef.current);
+    }
     setAuditError(null);
-    setAuditCount((count) => count + 1);
+    setAuditCount(appended.anchor.count);
   }
 
   async function handleAddPersona(name: string): Promise<void> {
@@ -1362,15 +1412,15 @@ export function useUnlinkdApp() {
         setVault(loaded);
         setIsUnlocked(true);
         setVaultPresent(true);
-        // Re-baseline the chain-tip tracking (and re-run the tamper check)
-        // against the imported vault + audit pair, rather than whatever was
-        // cached from before the import.
+        // Re-baseline the anchor (and re-run the tamper check) against the
+        // imported vault + audit pair, rather than whatever was cached from
+        // before the import.
         await loadAuditCount(passphrase, loaded);
       } else {
         setVault(null);
         setIsUnlocked(false);
         setVaultPresent(vaultExists());
-        auditChainTipRef.current = null;
+        storedVaultRef.current = null;
       }
 
       await audit('vault_imported', 'backup:import');
@@ -1387,7 +1437,6 @@ export function useUnlinkdApp() {
         return;
       }
 
-      auditChainTipRef.current = null;
       lockVault('All local data has been wiped from this device.');
       setVaultPresent(false);
     });

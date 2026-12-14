@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendAuditRecord, clearAuditCiphertext } from '../core/audit';
-import { createEmptyVault, saveVault } from '../core/vault';
+import { appendAuditRecord, clearAuditCiphertext, getAuditStorageKey } from '../core/audit';
+import { createEmptyVault, getVaultStorageKey, saveVault } from '../core/vault';
 import { App } from './App';
 
 const STRONG = 'correct-horse-staple-9';
@@ -110,7 +110,7 @@ describe('App unlock + create', () => {
     // longer appears anywhere in the (now-empty) audit log.
     const record = await appendAuditRecord('identifier_added', 'email:hash', STRONG);
     const vault = createEmptyVault();
-    vault.auditChainTip = { id: record!.id, hash: record!.hash };
+    vault.auditChainTip = { id: record!.record.id, hash: record!.record.hash };
     await saveVault(vault, STRONG);
     clearAuditCiphertext();
 
@@ -118,7 +118,7 @@ describe('App unlock + create', () => {
     await unlock();
 
     expect(
-      await screen.findByText(/audit log appears to have been reset or deleted/i)
+      await screen.findByText(/audit log appears to have been truncated, reset or replaced/i)
     ).toBeInTheDocument();
   });
 
@@ -190,6 +190,11 @@ describe('App identifiers', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Identifier' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('This identifier already exists in this persona.');
+
+    // The rejection is audited after the alert shows; let that write finish so
+    // it cannot land in the next test's storage.
+    await switchToTab('Dashboard');
+    expect(await screen.findByText('Entries: 2')).toBeInTheDocument();
   });
 });
 
@@ -253,5 +258,141 @@ describe('App settings (HIBP)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check Password' }));
 
     expect(await screen.findByText(/not found in known breaches/)).toBeInTheDocument();
+  });
+});
+
+describe('App audit anchor (truncation / rollback detection)', () => {
+  const TAMPER = /audit log appears to have been truncated, reset or replaced/i;
+
+  interface Snapshots {
+    /** Index k is the stored blob right after the k-th audit record was committed; index 0 is the fresh vault. */
+    audit: (string | null)[];
+    vault: (string | null)[];
+  }
+
+  function snapshot(into: Snapshots): void {
+    into.audit.push(localStorage.getItem(getAuditStorageKey()));
+    into.vault.push(localStorage.getItem(getVaultStorageKey()));
+  }
+
+  async function createVaultWithRecords(records: number): Promise<Snapshots> {
+    render(<App />);
+    await createVault();
+    const snapshots: Snapshots = { audit: [], vault: [] };
+    snapshot(snapshots);
+    for (let index = 1; index <= records; index += 1) {
+      await addIdentifier('email', `user${index}@example.com`);
+      await switchToTab('Dashboard');
+      // The count only advances after the record and its anchor are committed.
+      expect(await screen.findByText(`Entries: ${index}`)).toBeInTheDocument();
+      snapshot(snapshots);
+    }
+    return snapshots;
+  }
+
+  async function lock(): Promise<void> {
+    fireEvent.click(screen.getByRole('button', { name: 'Lock' }));
+    expect(await screen.findByRole('heading', { name: 'Unlock' })).toBeInTheDocument();
+  }
+
+  function setBlob(key: string, value: string | null): void {
+    if (value === null) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, value);
+    }
+  }
+
+  it('shows no warning after an ordinary lock and unlock', async () => {
+    await createVaultWithRecords(3);
+    await lock();
+    await unlock();
+    await switchToTab('Dashboard');
+
+    expect(await screen.findByText('Entries: 3')).toBeInTheDocument();
+    expect(screen.queryByText(TAMPER)).toBeNull();
+  });
+
+  it.each([2, 1, 0])('flags a rollback of the audit blob to %i of 3 records', async (kept) => {
+    const snapshots = await createVaultWithRecords(3);
+    await lock();
+    setBlob(getAuditStorageKey(), snapshots.audit[kept]!);
+    if (kept === 0) {
+      clearAuditCiphertext();
+    }
+
+    await unlock();
+    await switchToTab('Dashboard');
+
+    expect(await screen.findByText(TAMPER)).toBeInTheDocument();
+  });
+
+  it('flags a different valid chain of the same length', async () => {
+    await createVaultWithRecords(2);
+    await lock();
+    clearAuditCiphertext();
+    await appendAuditRecord('identifier_added', 'other:1', STRONG);
+    await appendAuditRecord('identifier_added', 'other:2', STRONG);
+
+    await unlock();
+    await switchToTab('Dashboard');
+
+    expect(await screen.findByText(TAMPER)).toBeInTheDocument();
+  });
+
+  it('accepts a chain one record ahead of the vault anchor (crash between append and anchor commit) and heals it', async () => {
+    const snapshots = await createVaultWithRecords(2);
+    await lock();
+    setBlob(getVaultStorageKey(), snapshots.vault[1]!);
+
+    await unlock();
+    await switchToTab('Dashboard');
+    expect(await screen.findByText('Entries: 2')).toBeInTheDocument();
+    expect(screen.queryByText(TAMPER)).toBeNull();
+
+    // The unlock re-anchored at 2 records, so dropping the newest one is now caught.
+    await lock();
+    setBlob(getAuditStorageKey(), snapshots.audit[1]!);
+    await unlock();
+    await switchToTab('Dashboard');
+    expect(await screen.findByText(TAMPER)).toBeInTheDocument();
+  });
+
+  it('adopts the loaded chain on first unlock of a vault with no anchor, then protects it', async () => {
+    await saveVault(createEmptyVault(), STRONG);
+    await appendAuditRecord('identifier_added', 'legacy:1', STRONG);
+    const afterFirst = localStorage.getItem(getAuditStorageKey());
+    await appendAuditRecord('identifier_added', 'legacy:2', STRONG);
+
+    render(<App />);
+    await unlock();
+    await switchToTab('Dashboard');
+    expect(await screen.findByText('Entries: 2')).toBeInTheDocument();
+    expect(screen.queryByText(TAMPER)).toBeNull();
+
+    await lock();
+    setBlob(getAuditStorageKey(), afterFirst);
+    await unlock();
+    await switchToTab('Dashboard');
+    expect(await screen.findByText(TAMPER)).toBeInTheDocument();
+  });
+
+  it('keeps warning after the user keeps working, instead of re-anchoring on the tampered chain', async () => {
+    const snapshots = await createVaultWithRecords(2);
+    await lock();
+    setBlob(getAuditStorageKey(), snapshots.audit[1]!);
+    await unlock();
+    await switchToTab('Dashboard');
+    expect(await screen.findByText(TAMPER)).toBeInTheDocument();
+
+    await addIdentifier('email', 'later@example.com');
+    await switchToTab('Dashboard');
+    expect(await screen.findByText('Entries: 2')).toBeInTheDocument();
+    expect(screen.getByText(TAMPER)).toBeInTheDocument();
+
+    await lock();
+    await unlock();
+    await switchToTab('Dashboard');
+    expect(await screen.findByText(TAMPER)).toBeInTheDocument();
   });
 });
