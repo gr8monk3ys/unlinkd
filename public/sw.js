@@ -1,7 +1,7 @@
 // Fires the "rechecks due" reminder while no unlinkd tab is open, from the
 // browser's periodic background sync. It reads only the due timestamps the page
 // left in the cache (no connector names, no vault data) and never touches the
-// encrypted vault. Keep CACHE, KEY and TAG in step with src/core/reminders.ts.
+// encrypted vault. Keep CACHE, KEY and TAG in step with src/components/reminders.ts.
 const CACHE = 'unlinkd-reminders';
 const KEY = '/reminders/due.json';
 const TAG = 'unlinkd-recheck';

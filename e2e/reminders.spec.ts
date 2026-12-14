@@ -4,7 +4,8 @@ const STRONG = 'correct-horse-staple-9';
 const CACHE = 'unlinkd-reminders';
 const KEY = '/reminders/due.json';
 
-test.use({ permissions: ['notifications'] });
+// Playwright's default headless shell reports Notification.permission as 'denied' whatever is granted.
+test.use({ permissions: ['notifications'], channel: 'chromium' });
 
 test('a scheduled recheck reaches the service worker, which notifies when it is due and no tab drives it', async ({
   page,
