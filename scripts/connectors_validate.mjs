@@ -1,7 +1,8 @@
 // Validates a connector catalog the way a contributor or a consuming tool should.
-//   node scripts/connectors_validate.mjs                      the source and the published feed in this repo
+//   node scripts/connectors_validate.mjs                      the source and the published feed in this repo (schema only)
 //   node scripts/connectors_validate.mjs feed.json --sig feed.sig --pubkey <base64>
 import fs from 'node:fs';
+import { parseArgs } from 'node:util';
 import * as ed from '@noble/ed25519';
 import { sha512 } from '@noble/hashes/sha2.js';
 import { catalogSourceSchema, feedSchema, findCatalogProblems } from '../connectors/schema.mjs';
@@ -35,29 +36,45 @@ async function verifySignature(label, feedText, sigPath, pubkey) {
   }
 }
 
-function flag(name) {
-  const index = process.argv.indexOf(name);
-  return index === -1 ? null : (process.argv[index + 1] ?? null);
+function usageError(message) {
+  console.error(message);
+  process.exit(2);
 }
 
-const target = process.argv[2]?.startsWith('--') ? undefined : process.argv[2];
+let args;
+try {
+  args = parseArgs({
+    allowPositionals: true,
+    strict: true,
+    options: { sig: { type: 'string' }, pubkey: { type: 'string' } }
+  });
+} catch (error) {
+  usageError(error.message);
+}
 
+const [target, ...extra] = args.positionals;
+const { sig, pubkey } = args.values;
+if (extra.length > 0) {
+  usageError(`Expected one feed file, got ${args.positionals.length}.`);
+}
+if ((sig !== undefined || pubkey !== undefined) && !(sig && pubkey)) {
+  usageError('Pass --sig <file> and --pubkey <base64> together, or neither: a signature is only checked when both are given.');
+}
+if (sig && !target) {
+  usageError('--sig and --pubkey need a feed file to check: node scripts/connectors_validate.mjs <feed.json> --sig <file> --pubkey <base64>');
+}
+
+let verified = false;
 if (target) {
   const text = fs.readFileSync(target, 'utf8');
   validate(target, JSON.parse(text), feedSchema);
-  const sig = flag('--sig');
-  const pubkey = flag('--pubkey');
-  if (sig && pubkey) {
+  if (sig) {
     await verifySignature(target, text, sig, pubkey);
+    verified = true;
   }
 } else {
   const source = validate(SOURCE_PATH, JSON.parse(fs.readFileSync(SOURCE_PATH, 'utf8')), catalogSourceSchema);
-  const feedText = fs.readFileSync(FEED_PATH, 'utf8');
-  const published = validate(FEED_PATH, JSON.parse(feedText), feedSchema);
-  const pubkey = flag('--pubkey');
-  if (pubkey) {
-    await verifySignature(FEED_PATH, feedText, SIG_PATH, pubkey);
-  }
+  const published = validate(FEED_PATH, JSON.parse(fs.readFileSync(FEED_PATH, 'utf8')), feedSchema);
   if (source && published) {
     const publishedIds = new Set(published.map((connector) => connector.id));
     const missing = source.filter((connector) => !publishedIds.has(connector.id)).map((connector) => connector.id);
@@ -71,4 +88,9 @@ if (failures.length > 0) {
   failures.forEach((message) => console.error(message));
   process.exit(1);
 }
-console.log('Catalog is valid.');
+const checked = target ?? `${SOURCE_PATH} and ${FEED_PATH}`;
+console.log(
+  verified
+    ? `${checked}: schema-valid and signature verified.`
+    : `${checked}: schema-valid, NOT signature-verified (pass --sig and --pubkey to check the signature).`
+);
