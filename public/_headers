@@ -11,5 +11,8 @@
 /connectors/*
   Cache-Control: no-store
 
+/sw.js
+  Cache-Control: no-cache
+
 /index.html
   Cache-Control: no-store
