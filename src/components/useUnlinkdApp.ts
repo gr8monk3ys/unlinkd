@@ -9,14 +9,8 @@ import {
 } from '../core/audit';
 import { createAgentJobV1, parseAgentResultsV1 } from '../core/agent';
 import { exportBackup, importBackup, wipeAllData } from '../core/backup';
-import {
-  RemoteConflictError,
-  loadSyncState,
-  pullBackup,
-  pushBackup,
-  saveSyncState,
-  type SyncTarget
-} from '../core/remoteSync';
+import { RemoteConflictError, pullBackup, pushBackup, verifyPulledBackup, type SyncTarget } from '../core/remoteSync';
+import { loadSyncState, saveSyncState } from '../core/syncState';
 import { getAppConfig } from '../core/config';
 import { decryptBytes, encryptBytes, sha256Hex, sha256HexBytes } from '../core/crypto';
 import { deleteEvidencePayload, getEvidencePayload, putEvidencePayload } from '../core/evidence';
@@ -211,7 +205,9 @@ export function useUnlinkdApp() {
   const [showOnboarding, setShowOnboarding] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
-  const [syncStatus, setSyncStatus] = useState<{ conflict: boolean; message: string } | null>(null);
+  const [syncStatus, setSyncStatus] = useState<{ conflict: boolean; confirmRestore: boolean; message: string } | null>(null);
+  const lockGenerationRef = useRef(0);
+  const syncAbortRef = useRef<AbortController | null>(null);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [auditCount, setAuditCount] = useState<number>(0);
   const [connectorCatalog, setConnectorCatalog] = useState<ConnectorDefinition[]>(builtinConnectorCatalog);
@@ -349,6 +345,8 @@ export function useUnlinkdApp() {
   }
 
   function lockVault(reason?: string): void {
+    lockGenerationRef.current += 1;
+    syncAbortRef.current?.abort();
     resetVaultSyncState();
     auditCommitmentRef.current = noAuditCommitment;
     auditTamperedRef.current = false;
@@ -1417,7 +1415,7 @@ export function useUnlinkdApp() {
   }
 
   /** Restore a parsed backup and re-unlock. Returns false when the import was refused. */
-  async function restoreBackup(parsed: unknown): Promise<boolean> {
+  async function restoreBackup(parsed: unknown, lockGeneration = lockGenerationRef.current): Promise<boolean> {
     try {
       // Pass the current passphrase so a backup that cannot be unlocked with
       // it is rejected before the live vault is touched.
@@ -1430,6 +1428,9 @@ export function useUnlinkdApp() {
 
     // Re-unlock after import.
     const loaded = passphrase ? await unlockVault(passphrase) : null;
+    if (lockGeneration !== lockGenerationRef.current) {
+      return false;
+    }
     if (loaded) {
       setVault(loaded);
       setIsUnlocked(true);
@@ -1466,30 +1467,61 @@ export function useUnlinkdApp() {
   async function handleSyncPush(target: SyncTarget, overwrite: boolean): Promise<void> {
     await withBusy(async () => {
       const known = loadSyncState();
+      const controller = new AbortController();
+      syncAbortRef.current = controller;
       try {
-        const etag = await pushBackup(target, await exportBackup(), known?.url === target.url ? known.etag : null, overwrite);
+        await upgradeLegacyEvidence(passphrase);
+        const etag = await pushBackup(
+          target,
+          await exportBackup(),
+          known?.url === target.url ? known.etag : null,
+          overwrite,
+          controller.signal
+        );
         saveSyncState({ url: target.url, etag });
-        setSyncStatus({ conflict: false, message: 'Encrypted backup uploaded.' });
+        setSyncStatus({ conflict: false, confirmRestore: false, message: 'Encrypted backup uploaded.' });
         await audit('vault_exported', 'sync:push');
       } catch (caught) {
         setSyncStatus({
           conflict: caught instanceof RemoteConflictError,
+          confirmRestore: false,
           message: caught instanceof Error ? caught.message : 'Sync failed.'
         });
       }
     });
   }
 
-  async function handleSyncPull(target: SyncTarget): Promise<void> {
+  async function handleSyncPull(target: SyncTarget, confirmed: boolean): Promise<void> {
     await withBusy(async () => {
+      const generation = lockGenerationRef.current;
+      const controller = new AbortController();
+      syncAbortRef.current = controller;
+      const stale = (): boolean => generation !== lockGenerationRef.current;
       try {
-        const { backup, etag } = await pullBackup(target);
-        if (await restoreBackup(backup)) {
+        const { backup, etag } = await pullBackup(target, controller.signal);
+        if (stale()) {
+          return;
+        }
+        const verdict = await verifyPulledBackup(backup, passphrase);
+        if (stale()) {
+          return;
+        }
+        if (verdict.status === 'refuse' || (verdict.status === 'confirm' && !confirmed)) {
+          setSyncStatus({ conflict: false, confirmRestore: verdict.status === 'confirm', message: verdict.message });
+          return;
+        }
+        if (await restoreBackup(backup, generation)) {
           saveSyncState({ url: target.url, etag });
-          setSyncStatus({ conflict: false, message: 'Restored from the remote copy.' });
+          setSyncStatus({ conflict: false, confirmRestore: false, message: 'Restored from the remote copy.' });
         }
       } catch (caught) {
-        setSyncStatus({ conflict: false, message: caught instanceof Error ? caught.message : 'Sync failed.' });
+        if (!stale()) {
+          setSyncStatus({
+            conflict: false,
+            confirmRestore: false,
+            message: caught instanceof Error ? caught.message : 'Sync failed.'
+          });
+        }
       }
     });
   }

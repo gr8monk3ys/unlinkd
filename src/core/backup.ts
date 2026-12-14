@@ -1,7 +1,7 @@
 import { clearAuditCiphertext, getRawAuditCiphertext, setRawAuditCiphertext } from './audit';
 import { decryptJson, isEncryptedPayload } from './crypto';
 import { clearEvidenceStore, listEvidencePayloads, putEvidencePayload } from './evidence';
-import { clearSyncState } from './remoteSync';
+import { clearSyncState } from './syncState';
 import { isRecord, nowIso } from './utils';
 import { clearVaultCiphertext, getRawVaultCiphertext, isVaultPlaintext, setRawVaultCiphertext } from './vault';
 
@@ -38,7 +38,7 @@ function parseCiphertextEnvelope(label: string, value: string): unknown {
   return parsed;
 }
 
-function validateBackupStructure(file: unknown): asserts file is BackupFileV1 {
+export function validateBackupStructure(file: unknown): asserts file is BackupFileV1 {
   if (!isRecord(file)) {
     throw new Error('Invalid backup file: not an object.');
   }

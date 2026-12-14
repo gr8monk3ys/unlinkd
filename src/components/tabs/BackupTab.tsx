@@ -7,8 +7,8 @@ interface BackupTabProps {
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
   onSyncPush: (target: SyncTarget, overwrite: boolean) => void;
-  onSyncPull: (target: SyncTarget) => void;
-  syncStatus: { conflict: boolean; message: string } | null;
+  onSyncPull: (target: SyncTarget, confirmed: boolean) => void;
+  syncStatus: { conflict: boolean; confirmRestore: boolean; message: string } | null;
   onWipeAllData: () => void;
   backupStatus: BackupFreshness;
   storageHealth: StorageHealth | null;

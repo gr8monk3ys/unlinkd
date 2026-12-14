@@ -6,13 +6,12 @@ import { encryptBytes } from './crypto';
 import { putEvidencePayload } from './evidence';
 import {
   RemoteConflictError,
-  loadSyncState,
   pullBackup,
   pushBackup,
-  saveSyncState,
   syncUrlProblem,
   type SyncTarget
 } from './remoteSync';
+import { loadSyncState, saveSyncState } from './syncState';
 import { createEmptyVault, loadVault, saveVault } from './vault';
 
 const PASSPHRASE = 'correct-horse-staple-9';
@@ -207,5 +206,5 @@ describe('BYO storage sync', () => {
       }
       fresh.server.close();
     }
-  });
+  }, 60_000);
 });

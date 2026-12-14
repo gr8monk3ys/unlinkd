@@ -156,6 +156,14 @@ The Backup tab can upload the encrypted backup to a WebDAV file you own (Nextclo
 - **Conflicts:** an upload is conditional on the ETag this device last saw. If another device
   pushed since, the upload is refused with "remote copy is newer" and you choose to pull it or to
   overwrite it deliberately. There is no automatic merge; last writer wins, visibly.
+- **Pulled data is checked before it replaces anything:** the remote vault must decrypt with your
+  passphrase, its audit log must match the anchor inside it, and every evidence file it references
+  must be present with the recorded hash, otherwise the restore is refused and nothing changes. If
+  the remote copy is older than, or has diverged from, this device's audit history you must
+  confirm, and the prompt says how many entries would be lost. A pull that returns after you
+  locked the vault is discarded.
+- **Weak key derivation never leaves the device:** an upload is refused if any envelope in it still
+  uses the older PBKDF2 derivation (legacy evidence is upgraded first).
 - **Second device:** create a vault there with the same passphrase, then "Restore from remote".
 - **Browser requirement:** the server must allow cross-origin requests from the app, expose the
   `ETag` header and accept `If-Match` / `If-None-Match`. The deployed Content-Security-Policy

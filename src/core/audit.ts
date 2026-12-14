@@ -118,8 +118,16 @@ function readRawAudit(): string | null {
 }
 
 async function readAuditEnvelope(passphrase: string): Promise<AuditEnvelope | null> {
-  const raw = readRawAudit();
+  return decodeAuditEnvelope(readRawAudit(), passphrase);
+}
 
+/** Records of a stored audit blob (as in a backup file); null when it cannot be decrypted or is malformed. */
+export async function decodeAuditRecords(raw: string | null, passphrase: string): Promise<AuditRecord[] | null> {
+  const envelope = await decodeAuditEnvelope(raw, passphrase);
+  return envelope ? envelope.records : null;
+}
+
+async function decodeAuditEnvelope(raw: string | null, passphrase: string): Promise<AuditEnvelope | null> {
   if (!raw) {
     return { version: 1, records: [] };
   }

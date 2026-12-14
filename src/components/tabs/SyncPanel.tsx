@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { loadSyncState, syncUrlProblem, type SyncTarget } from '../../core/remoteSync';
+import { syncUrlProblem, type SyncTarget } from '../../core/remoteSync';
+import { loadSyncState } from '../../core/syncState';
 
 interface SyncPanelProps {
   onPush: (target: SyncTarget, overwrite: boolean) => void;
-  onPull: (target: SyncTarget) => void;
-  status: { conflict: boolean; message: string } | null;
+  onPull: (target: SyncTarget, confirmed: boolean) => void;
+  status: { conflict: boolean; confirmRestore: boolean; message: string } | null;
 }
 
 export function SyncPanel({ onPush, onPull, status }: SyncPanelProps): React.JSX.Element {
@@ -50,10 +51,15 @@ export function SyncPanel({ onPush, onPull, status }: SyncPanelProps): React.JSX
       <button type="button" disabled={!syncReady} onClick={() => onPush(syncTarget, false)}>
         Upload encrypted backup
       </button>
-      <button type="button" disabled={!syncReady} onClick={() => onPull(syncTarget)}>
+      <button type="button" disabled={!syncReady} onClick={() => onPull(syncTarget, false)}>
         Restore from remote
       </button>
-      {status ? <p role={status.conflict ? 'alert' : 'status'}>{status.message}</p> : null}
+      {status ? <p role={status.conflict || status.confirmRestore ? 'alert' : 'status'}>{status.message}</p> : null}
+      {status?.confirmRestore ? (
+        <button type="button" className="btn-danger" disabled={!syncReady} onClick={() => onPull(syncTarget, true)}>
+          Restore anyway and replace this device's data
+        </button>
+      ) : null}
       {status?.conflict ? (
         <button type="button" className="btn-danger" disabled={!syncReady} onClick={() => onPush(syncTarget, true)}>
           Overwrite the newer remote copy
