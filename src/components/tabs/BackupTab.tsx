@@ -1,9 +1,14 @@
 import { useState } from 'react';
+import type { SyncTarget } from '../../core/remoteSync';
+import { SyncPanel } from './SyncPanel';
 import { BACKUP_STALE_DAYS, formatBytes, type BackupFreshness, type StorageHealth } from '../../core/storage';
 
 interface BackupTabProps {
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
+  onSyncPush: (target: SyncTarget, overwrite: boolean) => void;
+  onSyncPull: (target: SyncTarget) => void;
+  syncStatus: { conflict: boolean; message: string } | null;
   onWipeAllData: () => void;
   backupStatus: BackupFreshness;
   storageHealth: StorageHealth | null;
@@ -14,6 +19,9 @@ interface BackupTabProps {
 export function BackupTab({
   onExportBackup,
   onImportBackup,
+  onSyncPush,
+  onSyncPull,
+  syncStatus,
   onWipeAllData,
   backupStatus,
   storageHealth,
@@ -21,7 +29,6 @@ export function BackupTab({
   onUpgradeLegacyEvidence
 }: BackupTabProps): React.JSX.Element {
   const [confirmingWipe, setConfirmingWipe] = useState(false);
-
   return (
     <section>
       <h2>Backup</h2>
@@ -65,6 +72,8 @@ export function BackupTab({
           }}
         />
       </label>
+
+      <SyncPanel onPush={onSyncPush} onPull={onSyncPull} status={syncStatus} />
 
       <h3>Storage health</h3>
       {storageHealth === null ? (

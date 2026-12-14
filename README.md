@@ -139,6 +139,29 @@ from published guidance, dated, and shown with the citation and arithmetic behin
 them so you can check any figure before relying on it. Confirm the window that
 applies to you before escalating to a regulator.
 
+## Optional sync to your own storage
+
+The Backup tab can upload the encrypted backup to a WebDAV file you own (Nextcloud, ownCloud, a
+`dufs` container) and restore it on another device. It is off until you fill in a URL.
+
+- **Only ciphertext leaves the device.** The upload is the same envelope set as "Export Backup".
+  The passphrase, the derived key and the server password are never in it; credentials live in
+  memory only and are sent in the `Authorization` header, over `https://` (plain `http://` is
+  accepted only for `localhost` / `127.0.0.1`). Redirects are refused so credentials cannot be
+  forwarded to another host.
+- **What the storage provider still learns:** that you use unlinkd, the size of your vault and
+  evidence, and when you sync. That is a correlation risk a purely local vault does not have.
+- **Availability:** you now depend on that server for cross-device restore. Local data stays the
+  source of truth and a manual export still works without it.
+- **Conflicts:** an upload is conditional on the ETag this device last saw. If another device
+  pushed since, the upload is refused with "remote copy is newer" and you choose to pull it or to
+  overwrite it deliberately. There is no automatic merge; last writer wins, visibly.
+- **Second device:** create a vault there with the same passphrase, then "Restore from remote".
+- **Browser requirement:** the server must allow cross-origin requests from the app, expose the
+  `ETag` header and accept `If-Match` / `If-None-Match`. The deployed Content-Security-Policy
+  (`public/_headers`, `connect-src`) must also list the server's origin; it currently does not,
+  so on the hosted app the feature needs that header changed for your host.
+
 ## Security model
 
 Plain statement of what the local-first design does and does not protect:

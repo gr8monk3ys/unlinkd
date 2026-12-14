@@ -241,6 +241,9 @@ export function App(): React.JSX.Element {
         <BackupTab
           onExportBackup={() => void app.handleExportBackup()}
           onImportBackup={(file) => void app.handleImportBackup(file)}
+          onSyncPush={(target, overwrite) => void app.handleSyncPush(target, overwrite)}
+          onSyncPull={(target) => void app.handleSyncPull(target)}
+          syncStatus={app.syncStatus}
           onWipeAllData={() => void app.handleWipeAllData()}
           backupStatus={app.backupStatus}
           storageHealth={app.storageHealth}

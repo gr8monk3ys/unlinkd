@@ -9,6 +9,14 @@ import {
 } from '../core/audit';
 import { createAgentJobV1, parseAgentResultsV1 } from '../core/agent';
 import { exportBackup, importBackup, wipeAllData } from '../core/backup';
+import {
+  RemoteConflictError,
+  loadSyncState,
+  pullBackup,
+  pushBackup,
+  saveSyncState,
+  type SyncTarget
+} from '../core/remoteSync';
 import { getAppConfig } from '../core/config';
 import { decryptBytes, encryptBytes, sha256Hex, sha256HexBytes } from '../core/crypto';
 import { deleteEvidencePayload, getEvidencePayload, putEvidencePayload } from '../core/evidence';
@@ -203,6 +211,7 @@ export function useUnlinkdApp() {
   const [showOnboarding, setShowOnboarding] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<{ conflict: boolean; message: string } | null>(null);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [auditCount, setAuditCount] = useState<number>(0);
   const [connectorCatalog, setConnectorCatalog] = useState<ConnectorDefinition[]>(builtinConnectorCatalog);
@@ -1407,6 +1416,39 @@ export function useUnlinkdApp() {
     });
   }
 
+  /** Restore a parsed backup and re-unlock. Returns false when the import was refused. */
+  async function restoreBackup(parsed: unknown): Promise<boolean> {
+    try {
+      // Pass the current passphrase so a backup that cannot be unlocked with
+      // it is rejected before the live vault is touched.
+      await importBackup(parsed, passphrase || undefined);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Backup import failed.');
+      return false;
+    }
+    setError(null);
+
+    // Re-unlock after import.
+    const loaded = passphrase ? await unlockVault(passphrase) : null;
+    if (loaded) {
+      setVault(loaded);
+      setIsUnlocked(true);
+      setVaultPresent(true);
+      // Re-baseline the anchor (and re-run the tamper check) against the
+      // imported vault + audit pair, rather than whatever was cached from
+      // before the import.
+      await loadAuditCount(passphrase, loaded);
+    } else {
+      setVault(null);
+      setIsUnlocked(false);
+      setVaultPresent(vaultExists());
+      storedVaultRef.current = null;
+    }
+
+    await audit('vault_imported', 'backup:import');
+    return true;
+  }
+
   async function handleImportBackup(file: File): Promise<void> {
     await withBusy(async () => {
       const text = await file.text();
@@ -1417,35 +1459,38 @@ export function useUnlinkdApp() {
         setError('Invalid backup file: not valid JSON.');
         return;
       }
+      await restoreBackup(parsed);
+    });
+  }
 
+  async function handleSyncPush(target: SyncTarget, overwrite: boolean): Promise<void> {
+    await withBusy(async () => {
+      const known = loadSyncState();
       try {
-        // Pass the current passphrase so a backup that cannot be unlocked with
-        // it is rejected before the live vault is touched.
-        await importBackup(parsed, passphrase || undefined);
+        const etag = await pushBackup(target, await exportBackup(), known?.url === target.url ? known.etag : null, overwrite);
+        saveSyncState({ url: target.url, etag });
+        setSyncStatus({ conflict: false, message: 'Encrypted backup uploaded.' });
+        await audit('vault_exported', 'sync:push');
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : 'Backup import failed.');
-        return;
+        setSyncStatus({
+          conflict: caught instanceof RemoteConflictError,
+          message: caught instanceof Error ? caught.message : 'Sync failed.'
+        });
       }
-      setError(null);
+    });
+  }
 
-      // Re-unlock after import.
-      const loaded = passphrase ? await unlockVault(passphrase) : null;
-      if (loaded) {
-        setVault(loaded);
-        setIsUnlocked(true);
-        setVaultPresent(true);
-        // Re-baseline the anchor (and re-run the tamper check) against the
-        // imported vault + audit pair, rather than whatever was cached from
-        // before the import.
-        await loadAuditCount(passphrase, loaded);
-      } else {
-        setVault(null);
-        setIsUnlocked(false);
-        setVaultPresent(vaultExists());
-        storedVaultRef.current = null;
+  async function handleSyncPull(target: SyncTarget): Promise<void> {
+    await withBusy(async () => {
+      try {
+        const { backup, etag } = await pullBackup(target);
+        if (await restoreBackup(backup)) {
+          saveSyncState({ url: target.url, etag });
+          setSyncStatus({ conflict: false, message: 'Restored from the remote copy.' });
+        }
+      } catch (caught) {
+        setSyncStatus({ conflict: false, message: caught instanceof Error ? caught.message : 'Sync failed.' });
       }
-
-      await audit('vault_imported', 'backup:import');
     });
   }
 
@@ -1678,6 +1723,9 @@ export function useUnlinkdApp() {
     handleCheckPassword,
     handleExportReport,
     handleExportBackup,
+    handleSyncPush,
+    handleSyncPull,
+    syncStatus,
     handleImportBackup,
     handleUpgradeLegacyEvidence,
     handleWipeAllData,
