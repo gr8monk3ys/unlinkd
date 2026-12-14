@@ -377,6 +377,21 @@ describe('App audit anchor (truncation / rollback detection)', () => {
     expect(await screen.findByText(TAMPER)).toBeInTheDocument();
   });
 
+  it('keeps warning when Verify Audit Chain is clicked on a truncated log', async () => {
+    const snapshots = await createVaultWithRecords(3);
+    await lock();
+    setBlob(getAuditStorageKey(), snapshots.audit[2]!);
+    await unlock();
+    await switchToTab('Dashboard');
+    expect(await screen.findByText(TAMPER)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Verify Audit Chain' }));
+    expect(screen.getByText('Working…')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Working…')).toBeNull());
+
+    expect(screen.getByText(TAMPER)).toBeInTheDocument();
+  });
+
   it('keeps warning after the user keeps working, instead of re-anchoring on the tampered chain', async () => {
     const snapshots = await createVaultWithRecords(2);
     await lock();

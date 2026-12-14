@@ -5,7 +5,8 @@ import {
   auditChainTipMatches,
   computeAuditAnchor,
   loadAuditRecords,
-  verifyAuditChain
+  verifyAuditChain,
+  type AuditRecord
 } from '../core/audit';
 import { createAgentJobV1, parseAgentResultsV1 } from '../core/agent';
 import { exportBackup, importBackup, wipeAllData } from '../core/backup';
@@ -184,13 +185,17 @@ function activePersona(vault: VaultStateV1): Persona {
 export function useUnlinkdApp() {
   const busyRef = useRef(false);
   // What `persist` writes into the vault as the audit anchor, kept here so a
-  // save never has to re-decrypt the audit log. Only `audit` and
-  // `loadAuditCount` below change it.
+  // save never has to re-decrypt the audit log. Only `audit`, `recheckAudit`
+  // and `loadAuditCount` below change it.
   const auditCommitmentRef = useRef<AuditCommitment>(noAuditCommitment);
-  // Set when the audit log failed its unlock checks. The commitment then stays
+  // Set when the audit log failed `recheckAudit`. The commitment then stays
   // as the vault stored it, so working on does not re-anchor the tampered log
   // and erase the evidence on the next unlock.
   const auditTamperedRef = useRef(false);
+  // Counts every audit write, re-check and lock. A re-check that finds a newer
+  // one happened while it was reading drops its result, so a verdict on an
+  // older state of the log never replaces a newer one.
+  const auditEpochRef = useRef(0);
   // The last vault known to be in storage, for `audit` to rewrite with the new anchor.
   const storedVaultRef = useRef<VaultStateV1 | null>(null);
 
@@ -330,9 +335,8 @@ export function useUnlinkdApp() {
         if (reloaded) {
           setVault(reloaded);
           storedVaultRef.current = reloaded;
-          if (!auditTamperedRef.current) {
-            auditCommitmentRef.current = commitmentOf(reloaded);
-          }
+          auditCommitmentRef.current = commitmentOf(reloaded);
+          await recheckAudit(passphrase);
         }
         setError(`${caught.message} Your last change was not saved.`);
         return false;
@@ -350,6 +354,7 @@ export function useUnlinkdApp() {
     resetVaultSyncState();
     auditCommitmentRef.current = noAuditCommitment;
     auditTamperedRef.current = false;
+    auditEpochRef.current += 1;
     storedVaultRef.current = null;
     setVault(null);
     setIsUnlocked(false);
@@ -407,9 +412,8 @@ export function useUnlinkdApp() {
           // older anchor) back over the other tab's.
           setVault(reloaded);
           storedVaultRef.current = reloaded;
-          if (!auditTamperedRef.current) {
-            auditCommitmentRef.current = commitmentOf(reloaded);
-          }
+          auditCommitmentRef.current = commitmentOf(reloaded);
+          await recheckAudit(passphrase);
           setNotice('Picked up changes made in another tab.');
         }
       })();
@@ -443,47 +447,57 @@ export function useUnlinkdApp() {
     };
   }, [isUnlocked]);
 
+  /**
+   * Checks the audit log against the commitment the stored vault holds, and
+   * sets the warning and the tampered flag from the result. Runs at unlock, on
+   * Verify Audit Chain, and whenever this tab re-reads a vault another tab
+   * saved (the caller takes that vault's commitment first), so a warning never
+   * outlives a repair and a repair is never overwritten by the commitment of
+   * the vault it replaced.
+   * Returns the records when the log is sound, otherwise null.
+   */
+  async function recheckAudit(pass: string): Promise<AuditRecord[] | null> {
+    const epoch = (auditEpochRef.current += 1);
+    const commitment = auditCommitmentRef.current;
+    const auditRecords = await loadAuditRecords(pass);
+    const intact = auditRecords !== null && (await verifyAuditChain(pass));
+    if (epoch !== auditEpochRef.current) {
+      return null;
+    }
+
+    setAuditCount(auditRecords?.length ?? 0);
+
+    // The per-record HMAC chain only proves the records present are
+    // untampered; a shorter or replaced chain still verifies. So what the
+    // vault committed is cross-checked too. A vault with no anchor yet (new,
+    // or saved by an older version) falls back to the older tip check if it
+    // has one, and otherwise trusts the chain it finds (trust on first use).
+    let problem: string | null = null;
+    if (!auditRecords) {
+      problem = 'Unable to unlock audit log with the provided passphrase.';
+    } else if (!intact) {
+      problem = 'Audit log integrity check failed — records may have been altered.';
+    } else if (
+      !(commitment.auditAnchor
+        ? auditAnchorMatches(commitment.auditAnchor, auditRecords)
+        : auditChainTipMatches(commitment.auditChainTip, auditRecords))
+    ) {
+      problem = auditTamperMessage;
+    }
+
+    auditTamperedRef.current = problem !== null;
+    setAuditError(problem);
+    return problem === null ? auditRecords : null;
+  }
+
   async function loadAuditCount(pass: string, vaultSnapshot: VaultStateV1): Promise<void> {
     storedVaultRef.current = vaultSnapshot;
 
-    function flagTampered(message: string): void {
-      auditCommitmentRef.current = commitmentOf(vaultSnapshot);
-      auditTamperedRef.current = true;
-      setAuditError(message);
-    }
-
-    const auditRecords = await loadAuditRecords(pass);
+    auditCommitmentRef.current = commitmentOf(vaultSnapshot);
+    const auditRecords = await recheckAudit(pass);
     if (!auditRecords) {
-      flagTampered('Unable to unlock audit log with the provided passphrase.');
-      setAuditCount(0);
       return;
     }
-
-    setAuditCount(auditRecords.length);
-
-    // Passively verify integrity on unlock. Previously verification only ran on
-    // an explicit button click, so a tampered chain went unnoticed in normal use.
-    const intact = await verifyAuditChain(pass);
-    if (!intact) {
-      flagTampered('Audit log integrity check failed — records may have been altered.');
-      return;
-    }
-
-    // The per-record HMAC chain only proves the records present are
-    // untampered; a shorter or replaced chain still verifies. Cross-check what
-    // the vault committed. A vault with no anchor yet (new, or saved by an
-    // older version) falls back to the older tip check if it has one, and
-    // otherwise trusts the chain it finds (trust on first use).
-    const anchored = vaultSnapshot.auditAnchor
-      ? auditAnchorMatches(vaultSnapshot.auditAnchor, auditRecords)
-      : auditChainTipMatches(vaultSnapshot.auditChainTip, auditRecords);
-    if (!anchored) {
-      flagTampered(auditTamperMessage);
-      return;
-    }
-
-    auditTamperedRef.current = false;
-    setAuditError(null);
 
     // Re-anchor on the chain as it is now. This adopts a legacy vault's chain
     // and finishes an append whose anchor write was cut short.
@@ -588,6 +602,7 @@ export function useUnlinkdApp() {
       return;
     }
 
+    auditEpochRef.current += 1;
     const appended = await appendAuditRecord(
       action,
       details,
@@ -617,7 +632,11 @@ export function useUnlinkdApp() {
     if (storedVaultRef.current) {
       await persist(storedVaultRef.current);
     }
-    setAuditError(null);
+    // A save that lost to another tab re-checked the log against that tab's
+    // vault, and may have raised the warning.
+    if (!auditTamperedRef.current) {
+      setAuditError(null);
+    }
     setAuditCount(appended.anchor.count);
   }
 
@@ -1326,8 +1345,7 @@ export function useUnlinkdApp() {
     }
 
     await withBusy(async () => {
-      const ok = await verifyAuditChain(passphrase);
-      setAuditError(ok ? null : 'Audit chain verification failed.');
+      await recheckAudit(passphrase);
     });
   }
 
