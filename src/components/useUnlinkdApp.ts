@@ -83,6 +83,7 @@ import {
   notifyRechecksDue,
   requestNotificationPermission
 } from './notifications';
+import { clearBackgroundReminders, syncBackgroundReminders } from './reminders';
 import {
   fetchConnectorFeed,
   loadVerifiedCachedConnectorFeed,
@@ -396,6 +397,19 @@ export function useUnlinkdApp() {
     };
   }, [isUnlocked]);
 
+  // Keep the service worker's copy of the scheduled recheck dates current so a
+  // reminder can fire with no tab open. Best-effort: the on-unlock reminder
+  // still works when the browser lacks a service worker.
+  const recheckDates = useMemo(
+    () => (vault?.connectorInstances ?? []).flatMap((item) => (item.nextCheckAt ? [item.nextCheckAt] : [])),
+    [vault?.connectorInstances]
+  );
+  useEffect(() => {
+    if (recheckDates.length > 0 && remindersEnabled) {
+      syncBackgroundReminders(recheckDates).catch(() => undefined);
+    }
+  }, [recheckDates, remindersEnabled]);
+
   // Re-read the vault when another tab writes it, so both tabs converge instead
   // of drifting until one of them loses a conflict.
   useEffect(() => {
@@ -586,6 +600,7 @@ export function useUnlinkdApp() {
     await withBusy(async () => {
       try {
         await wipeAllData();
+        await clearBackgroundReminders();
       } catch (caught) {
         const message = caught instanceof Error ? caught.message : 'Unable to wipe local data.';
         setError(`Wipe failed — some data may remain on this device. ${message}`);
@@ -1548,6 +1563,7 @@ export function useUnlinkdApp() {
     await withBusy(async () => {
       try {
         await wipeAllData();
+        await clearBackgroundReminders();
       } catch (caught) {
         const message = caught instanceof Error ? caught.message : 'Unable to wipe local data.';
         setError(`Wipe failed — some data may remain on this device. ${message}`);

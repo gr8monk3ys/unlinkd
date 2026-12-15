@@ -136,6 +136,15 @@ which is why the dashboard states coverage against the registry rather than
 against the catalog, and why DROP is surfaced ahead of individual opt-outs for
 Californians.
 
+**Reminders with the tab closed are best-effort.** After you enable desktop
+reminders, a service worker (`public/sw.js`) can notify you that rechecks are
+due while no unlinkd tab is open, using the browser's Periodic Background Sync.
+That API exists only in Chromium, only for an installed app, and the browser
+decides when it fires; Firefox and Safari never wake the worker, so there the
+reminder still appears only when you next unlock. To do this the app leaves the
+due *timestamps* (not which connector, nothing from the vault) unencrypted in
+the browser's cache storage; wiping local data removes them.
+
 **Deadlines are informational, not legal advice.** Statutory windows are modelled
 from published guidance, dated, and shown with the citation and arithmetic behind
 them so you can check any figure before relying on it. Confirm the window that
