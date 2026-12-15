@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1,
+      "description": "Format major version. Breaking changes publish a new major."
+    },
+    "catalogVersion": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Label of this catalog release, usually a date."
+    },
+    "generatedAt": {
+      "type": "string",
+      "minLength": 1,
+      "description": "ISO timestamp the feed was generated; consumers reject older feeds."
+    },
+    "connectors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable connector id, unique in the catalog, e.g. broker-whitepages."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "broker",
+              "account",
+              "search",
+              "other"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "defaultRecheckDays": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Days after completion before the removal should be re-checked."
+          },
+          "steps": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Stable step id, unique within the connector."
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "manual"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "instructions": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "What the person does, in plain words."
+                    },
+                    "evidenceHint": {
+                      "description": "What proof to capture for this step.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "title",
+                    "instructions"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Stable step id, unique within the connector."
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "agent"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "action": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "navigate",
+                            "fill",
+                            "click",
+                            "waitForText",
+                            "screenshot"
+                          ]
+                        },
+                        "selector": {
+                          "description": "CSS selector for fill/click/waitForText.",
+                          "type": "string"
+                        },
+                        "value": {
+                          "description": "Text to type, or text to wait for.",
+                          "type": "string"
+                        },
+                        "url": {
+                          "description": "Target of a navigate step.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "evidenceHint": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "title",
+                    "action"
+                  ]
+                }
+              ]
+            }
+          },
+          "jurisdictions": {
+            "description": "Where the procedure applies, e.g. US-CA. Absent means anywhere.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lastReviewed": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Date the steps were last verified against the live provider."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "description",
+          "defaultRecheckDays",
+          "steps",
+          "lastReviewed"
+        ]
+      }
+    }
+  },
+  "required": [
+    "version",
+    "catalogVersion",
+    "generatedAt",
+    "connectors"
+  ],
+  "title": "unlinkd connector catalog feed v1"
+}

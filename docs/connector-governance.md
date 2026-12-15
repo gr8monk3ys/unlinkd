@@ -14,6 +14,9 @@ trust them. This document defines how the catalog is reviewed and kept fresh.
 - The app verifies the Ed25519 signature before trusting a fetched feed and
   merges it over a small builtin fallback (`src/connectors/catalog.ts`).
 
+The format other tools consume, with its schema, versioning rules and signature
+verification, is specified in [connector-standard.md](connector-standard.md).
+
 ## Required metadata
 
 Every connector **must** declare:
