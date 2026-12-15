@@ -19,10 +19,10 @@ export const connectorStepSchema = z.union([
     type: z.literal('agent'),
     title: z.string().min(1),
     action: z.object({
-      kind: z.enum(['navigate', 'fill', 'click', 'waitForText', 'screenshot']),
+      kind: z.enum(['navigate', 'fill', 'click', 'waitForText', 'pauseForHuman', 'openEmailLink', 'screenshot']),
       selector: z.string().optional().describe('CSS selector for fill/click/waitForText.'),
-      value: z.string().optional().describe('Text to type, or text to wait for.'),
-      url: z.string().optional().describe('Target of a navigate step.')
+      value: z.string().optional().describe('Text to type, text to wait for, what to ask the person (pauseForHuman), or sender/subject text to match (openEmailLink).'),
+      url: z.string().optional().describe('Target of a navigate step, or the origin and path a confirmation link must be under (openEmailLink).')
     }),
     evidenceHint: z.string().optional()
   })
@@ -89,6 +89,9 @@ export function findCatalogProblems(connectors) {
       }
       if ((action?.kind === 'fill' || action?.kind === 'waitForText') && action.value === undefined) {
         problems.push(`${connector.id}/${step.id}: ${action.kind} needs a value`);
+      }
+      if (action?.kind === 'openEmailLink' && !(action.value && URL.canParse(action.url ?? ''))) {
+        problems.push(`${connector.id}/${step.id}: openEmailLink needs a value (sender or subject text) and a url the link must be under`);
       }
     }
   }
