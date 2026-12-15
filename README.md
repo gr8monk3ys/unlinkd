@@ -41,6 +41,8 @@ Made by [Lorenzo Scaturchio](https://lscaturchio.xyz).
 - `docs/code-quality-report.md`
 - `docs/connector-governance.md` — how the connector catalog is reviewed and
   kept fresh.
+- `docs/connector-standard.md` — the signed catalog as an open, versioned
+  format other tools can consume.
 
 ## Implementation status
 
