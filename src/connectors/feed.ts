@@ -56,7 +56,7 @@ const connectorStepSchema = z.union([
     type: z.literal('agent'),
     title: z.string().min(1),
     action: z.object({
-      kind: z.enum(['navigate', 'fill', 'click', 'waitForText', 'screenshot']),
+      kind: z.enum(['navigate', 'fill', 'click', 'waitForText', 'pauseForHuman', 'openEmailLink', 'screenshot']),
       selector: z.string().optional(),
       value: z.string().optional(),
       url: z.string().optional()

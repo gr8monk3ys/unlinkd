@@ -212,6 +212,22 @@ describe('parseConnectorDefinitions', () => {
     expect(result![0]!.steps[0]!.type).toBe('agent');
   });
 
+  it.each(['fill', 'click', 'waitForText', 'pauseForHuman', 'openEmailLink'] as const)(
+    'parses a connector whose agent step is %s',
+    (kind) => {
+      const step = { ...makeAgentStep(), action: { kind, selector: '#x', value: 'v', url: 'https://example.com/x' } };
+      const result = parseConnectorDefinitions([makeConnector({ steps: [step] })]);
+
+      expect(result?.[0]?.steps[0]).toMatchObject({ action: { kind } });
+    }
+  );
+
+  it('rejects an unknown agent action kind', () => {
+    const step = { ...makeAgentStep(), action: { kind: 'solveCaptcha' } };
+
+    expect(parseConnectorDefinitions([makeConnector({ steps: [step as never] })])).toBeNull();
+  });
+
   it('parses a connector with multiple steps', () => {
     const connector = makeConnector({
       steps: [makeManualStep({ id: 's1' }), makeAgentStep({ id: 's2' })]

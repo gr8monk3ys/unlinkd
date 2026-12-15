@@ -2,6 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline/promises';
 import { agentJobSchema, agentResultsSchema } from './schema.mjs';
 import { runAgentJob } from './run_job.mjs';
 import { discoverAccountsFromMboxPath } from './mbox_discover.mjs';
@@ -11,7 +12,7 @@ function usage() {
     'unlinkd-agent',
     '',
     'Commands:',
-    '  run <job.json> [--out results.json] [--headed] [--passphrase-env UNLINKD_PASSPHRASE] [--set key=value ...]',
+    '  run <job.json> [--out results.json] [--headed] [--passphrase-env UNLINKD_PASSPHRASE] [--set key=value ...] [--mbox mailbox.mbox]',
     '  mbox-discover <mailbox.mbox> [--out accounts.csv] [--max-messages 200000]',
     ''
   ].join('\n');
@@ -25,7 +26,8 @@ function parseArgs(argv) {
     headed: false,
     passphraseEnv: 'UNLINKD_PASSPHRASE',
     vars: {},
-    maxMessages: null
+    maxMessages: null,
+    mbox: null
   };
 
   for (let index = 2; index < argv.length; index += 1) {
@@ -69,6 +71,12 @@ function parseArgs(argv) {
         throw new Error(`Invalid --set value: ${pair}`);
       }
       out.vars[key] = value;
+      continue;
+    }
+
+    if (arg === '--mbox') {
+      out.mbox = argv[index + 1] ?? null;
+      index += 1;
       continue;
     }
 
@@ -155,7 +163,20 @@ async function run() {
       variables: parsed.data.variables ?? {}
     };
 
-    const results = await runAgentJob(job, { passphrase, headed: args.headed, variables: args.vars });
+    const awaitHuman = args.headed
+      ? async ({ message }) => {
+          const prompt = readline.createInterface({ input: process.stdin, output: process.stderr });
+          await prompt.question(`\n${message}\nDo it in the browser window, then press Enter here to continue. `);
+          prompt.close();
+        }
+      : undefined;
+    const results = await runAgentJob(job, {
+      passphrase,
+      headed: args.headed,
+      variables: args.vars,
+      mboxPath: args.mbox ?? undefined,
+      awaitHuman
+    });
     const validated = agentResultsSchema.safeParse(results);
     if (!validated.success) {
       console.error('Internal error: agent results failed validation.');

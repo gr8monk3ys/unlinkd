@@ -92,7 +92,7 @@ export type ConnectorStep =
       type: 'agent';
       title: string;
       action: {
-        kind: 'navigate' | 'fill' | 'click' | 'waitForText' | 'screenshot';
+        kind: 'navigate' | 'fill' | 'click' | 'waitForText' | 'pauseForHuman' | 'openEmailLink' | 'screenshot';
         selector?: string;
         value?: string;
         url?: string;

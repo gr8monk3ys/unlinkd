@@ -56,18 +56,32 @@ describe('connector catalog standard v1', () => {
     expect(await ed.verifyAsync(signature, new TextEncoder().encode(feedText), key)).toBe(true);
   });
 
+  it('lists the same agent actions everywhere they are written down', () => {
+    const copies = ['connectors/schema.mjs', 'agent/src/schema.mjs', 'src/connectors/feed.ts', 'src/core/agent.ts'].map(
+      (path) => [path, /kind: z\.enum\(\[([^\]]+)\]\)/u.exec(read(path))?.[1]?.replace(/\s/gu, '')] as const
+    );
+    const types = /kind: ('navigate'[^;]+);/u.exec(read('src/core/types.ts'))?.[1]?.replace(/\s/gu, '').replaceAll('|', ',');
+    const expected = copies[0][1];
+    expect(expected, 'connectors/schema.mjs has no action kind list').toBeTruthy();
+    for (const [path, kinds] of [...copies, ['src/core/types.ts', types] as const]) {
+      expect(kinds, `${path} lists different agent actions than connectors/schema.mjs. Add or remove the action in every copy.`).toBe(expected);
+    }
+  });
+
   it('flags what a JSON Schema cannot express', () => {
     const agent = (id: string, action: object) => ({ id, type: 'agent', title: 't', action });
     const problems = findCatalogProblems([
       { id: 'a', steps: [agent('s', { kind: 'screenshot' }), agent('s', { kind: 'fill', selector: '#x' })] },
-      { id: 'a', steps: [agent('n', { kind: 'navigate' }), agent('c', { kind: 'click' })] }
+      { id: 'a', steps: [agent('n', { kind: 'navigate' }), agent('c', { kind: 'click' })] },
+      { id: 'b', steps: [agent('e', { kind: 'openEmailLink', value: 'Desk' }), agent('p', { kind: 'pauseForHuman' })] }
     ]);
     expect(problems).toEqual([
       'a: duplicate step id s',
       'a/s: fill needs a value',
       'duplicate connector id: a',
       'a/n: navigate needs a url',
-      'a/c: click needs a selector'
+      'a/c: click needs a selector',
+      'b/e: openEmailLink needs a value (sender or subject text) and a url the link must be under'
     ]);
   });
 });

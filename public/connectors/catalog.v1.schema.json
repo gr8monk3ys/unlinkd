@@ -114,6 +114,8 @@
                             "fill",
                             "click",
                             "waitForText",
+                            "pauseForHuman",
+                            "openEmailLink",
                             "screenshot"
                           ]
                         },
@@ -122,11 +124,11 @@
                           "type": "string"
                         },
                         "value": {
-                          "description": "Text to type, or text to wait for.",
+                          "description": "Text to type, text to wait for, what to ask the person (pauseForHuman), or sender/subject text to match (openEmailLink).",
                           "type": "string"
                         },
                         "url": {
-                          "description": "Target of a navigate step.",
+                          "description": "Target of a navigate step, or the origin and path a confirmation link must be under (openEmailLink).",
                           "type": "string"
                         }
                       },
