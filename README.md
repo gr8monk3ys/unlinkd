@@ -1,14 +1,13 @@
 # unlinkd
 
-**Get yourself removed from the internet — and keep the proof.**
+**Ask data brokers and sites to delete your data, and keep a record of each request.**
 
-Removal is not the hard part; *proving* it is. Requests get ignored, brokers
-re-list you months later, and by the time you need to escalate you no longer
-remember what you sent, to whom, or when. unlinkd is a local-first workspace
-that keeps that record: work through data-broker and account-removal
-checklists, capture encrypted evidence of each request, and keep a
-tamper-evident log of what you asked and when — the paper trail a GDPR or CCPA
-escalation actually needs.
+Requests get ignored, brokers re-list you months later, and by the time you
+need to escalate you no longer remember what you sent, to whom, or when.
+unlinkd is a local-first workspace that keeps that record: work through
+data-broker and account-removal checklists, capture encrypted evidence of each
+request, and keep a tamper-evident log of what you asked and when — a paper
+trail for a GDPR or CCPA escalation.
 
 It runs entirely in the browser: all data (personas, identifiers, accounts,
 connectors, findings, evidence, audit log) is encrypted with your passphrase and
