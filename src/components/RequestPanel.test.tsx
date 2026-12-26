@@ -31,7 +31,7 @@ describe('localIsoDate', () => {
 describe('RequestPanel', () => {
   it('defaults the send date to the local today and records it at midday UTC', () => {
     const onRecordRequest = vi.fn().mockResolvedValue(true);
-    render(<RequestPanel instance={instance} onRecordRequest={onRecordRequest} onRecordResponse={vi.fn()} />);
+    render(<RequestPanel instance={instance} onRecordRequest={onRecordRequest} onRecordResponse={vi.fn()} onCloseRequest={vi.fn()} />);
 
     const expected = localIsoDate();
     const input = screen.getByLabelText('Date sent') as HTMLInputElement;
@@ -44,8 +44,33 @@ describe('RequestPanel', () => {
     expect(onRecordRequest.mock.calls[0]?.[1]).toMatchObject({ sentAt: `${expected}T12:00:00.000Z` });
   });
 
+  it('closes a request that will get no further reply, and offers nothing more once closed', () => {
+    const request = {
+      id: 'r1',
+      profileId: 'gdpr',
+      basisId: 'gdpr.art17',
+      channel: 'email' as const,
+      sentAt: '2026-01-01T12:00:00.000Z',
+      responses: []
+    };
+    const onCloseRequest = vi.fn().mockResolvedValue(true);
+    const props = { onRecordRequest: vi.fn(), onRecordResponse: vi.fn(), onCloseRequest };
+    const { rerender } = render(<RequestPanel instance={{ ...instance, requests: [request] }} {...props} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close request' }));
+    expect(onCloseRequest).toHaveBeenCalledWith('ci1', 'r1');
+
+    rerender(
+      <RequestPanel
+        instance={{ ...instance, requests: [{ ...request, closedAt: '2026-03-01T12:00:00.000Z' }] }}
+        {...props}
+      />
+    );
+    expect(screen.queryByRole('button', { name: 'Close request' })).toBeNull();
+  });
+
   it('labels the CCPA opt-out window in business days, not calendar days', () => {
-    render(<RequestPanel instance={instance} onRecordRequest={vi.fn()} onRecordResponse={vi.fn()} />);
+    render(<RequestPanel instance={instance} onRecordRequest={vi.fn()} onRecordResponse={vi.fn()} onCloseRequest={vi.fn()} />);
 
     fireEvent.change(screen.getByLabelText('Regime'), { target: { value: 'ccpa' } });
     fireEvent.change(screen.getByLabelText('Legal basis'), { target: { value: 'ccpa.optout' } });

@@ -42,6 +42,7 @@ interface ConnectorsTabProps {
     outcome: RequestOutcome,
     options?: { extensionClaimed?: boolean }
   ) => Promise<boolean>;
+  onCloseRequest: (instanceId: string, requestId: string) => Promise<boolean>;
 }
 
 type CategoryFilter = 'all' | ConnectorCategory;
@@ -151,7 +152,8 @@ function InstanceCard({
   onUploadEvidence,
   onDownloadEvidence,
   onRecordRequest,
-  onRecordResponse
+  onRecordResponse,
+  onCloseRequest
 }: {
   instance: ConnectorInstance;
   def: ConnectorDefinition | null;
@@ -169,6 +171,7 @@ function InstanceCard({
     outcome: RequestOutcome,
     options?: { extensionClaimed?: boolean }
   ) => Promise<boolean>;
+  onCloseRequest: (instanceId: string, requestId: string) => Promise<boolean>;
 }): React.JSX.Element {
   const [expanded, setExpanded] = useState(false);
   // Evidence form state is per-card: sharing it across cards attached notes to
@@ -237,6 +240,7 @@ function InstanceCard({
             instance={instance}
             onRecordRequest={onRecordRequest}
             onRecordResponse={onRecordResponse}
+            onCloseRequest={onCloseRequest}
           />
 
           <section>
@@ -567,6 +571,7 @@ export function ConnectorsTab(props: ConnectorsTabProps): React.JSX.Element {
                       onDownloadEvidence={props.onDownloadEvidence}
                       onRecordRequest={props.onRecordRequest}
                       onRecordResponse={props.onRecordResponse}
+                      onCloseRequest={props.onCloseRequest}
                     />
                   );
                 })}

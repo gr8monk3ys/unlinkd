@@ -206,6 +206,7 @@ export function App(): React.JSX.Element {
           onDownloadEvidence={(meta) => void app.handleDownloadEvidence(meta)}
           onRecordRequest={app.handleRecordRequest}
           onRecordResponse={app.handleRecordResponse}
+          onCloseRequest={app.handleCloseRequest}
         />
         </div>
       ) : null}
