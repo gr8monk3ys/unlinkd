@@ -51,16 +51,21 @@ export function useSync(deps: SyncDeps): SyncHandlers {
       if (result.kind === 'choice') {
         return result;
       }
-      await saveSyncSettings({ folder, base: result.base, syncedAt: nowIso() });
-
+      // From here `replaced` is the only copy of the version given up, so hand it
+      // over before anything that can still fail.
+      const replaced = result.kind === 'up-to-date' ? null : result.replaced;
+      if (replaced) {
+        downloadReplaced(replaced);
+      }
       if (result.kind === 'pulled') {
         await adoptStoredVault();
       }
-      if (result.kind !== 'up-to-date' && result.replaced) {
-        // Work was set aside, so keep a copy and put it on record. Ordinary
-        // syncs are not logged: each entry would be a change for the next
-        // device to sync, without end.
-        downloadReplaced(result.replaced);
+      await saveSyncSettings({ folder, base: result.base, syncedAt: nowIso() });
+
+      if (replaced) {
+        // Work was set aside, so put it on record. Ordinary syncs are not
+        // logged: each entry would be a change for the next device to sync,
+        // without end.
         await audit(
           result.kind === 'pulled' ? 'vault_imported' : 'vault_exported',
           `sync:kept-${result.kind === 'pulled' ? 'file' : 'device'}`

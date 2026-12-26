@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { wipeAllData } from '../core/backup';
+import * as syncFolder from '../core/syncFolder';
 import { loadSyncSettings, SYNC_FILE_NAME } from '../core/syncFolder';
 import { getVaultStorageKey, resetVaultSyncState } from '../core/vault';
 import { App } from './App';
@@ -210,6 +211,29 @@ describe('sync between devices', () => {
     await press('Sync Now');
     expect(await screen.findByText(/already holds a synced vault/)).toBeInTheDocument();
     expect(folder.files.get(SYNC_FILE_NAME)).toBe(before);
+  });
+
+  it('hands over the replaced version even when remembering the sync fails', async () => {
+    await createVault();
+    await addEmail('one@example.com');
+    await chooseFolder();
+    await press('Sync Now');
+    await screen.findByText(/the file now holds this device’s version/);
+
+    await moveToNewDevice();
+    await addEmail('only-here@example.com');
+    await chooseFolder();
+    await press('Sync Now');
+    await screen.findByText(/already holds a synced vault/);
+    // The pulled evidence can use up the room that was left.
+    const save = vi.spyOn(syncFolder, 'saveSyncSettings').mockRejectedValue(new Error('Storage is full.'));
+    await press('Use the File’s Version');
+    expect(await screen.findByText('Storage is full.')).toBeInTheDocument();
+    expect(downloads).toHaveLength(1);
+    save.mockRestore();
+
+    await openTab('Identifiers');
+    expect(screen.getByText('email: one@example.com')).toBeInTheDocument();
   });
 
   it('turns off without touching the file, and wiping forgets the folder', async () => {
