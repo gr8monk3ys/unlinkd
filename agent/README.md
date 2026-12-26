@@ -48,7 +48,7 @@ node src/cli.mjs run job.json --headed --mbox ~/Mail/optouts.mbox --set email="y
 
 ### Recording and verifying a broker form map (owner procedure)
 
-No shipped connector has agent steps yet: the form selectors can only be learned from the live site, and the tests never contact one. For each broker:
+No shipped connector fills in a form yet (the shipped agent steps only open a page and take a screenshot): the form selectors can only be learned from the live site, and the tests never contact one. For each broker:
 
 1. Open its opt-out page in a normal browser with your own details. Note the selector of each field and button (browser devtools, "Copy selector"), where a CAPTCHA or login appears, and the sender and subject of the confirmation email.
 2. Write the steps in `connectors/catalog.source.json` as `type: "agent"` steps using the table above (keep the existing manual steps as the fallback), then `node scripts/connectors_validate.mjs` and publish/sign as usual.
