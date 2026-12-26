@@ -101,10 +101,15 @@ async function addEmail(value: string): Promise<void> {
   fireEvent.change(screen.getByLabelText('Value'), { target: { value } });
   fireEvent.click(screen.getByRole('button', { name: 'Add Identifier' }));
   await screen.findByText(`email: ${value}`);
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Add Identifier' })).toBeEnabled());
+}
+
+/** A click while an earlier action is still saving is refused, so let it finish. */
+async function idle(): Promise<void> {
+  await waitFor(() => expect(screen.queryByText('Working…')).toBeNull());
 }
 
 async function press(name: string): Promise<void> {
+  await idle();
   fireEvent.click(await screen.findByRole('button', { name }));
 }
 
@@ -231,7 +236,8 @@ describe('sync between devices', () => {
     await createVault();
     await openTab('Backup');
     await press('Choose Sync Folder');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose Sync Folder' })).toBeEnabled());
+    await idle();
+    expect(picker).toHaveBeenCalled();
     expect(screen.queryByText('closed')).toBeNull();
     expect(await loadSyncSettings()).toBeNull();
   });
