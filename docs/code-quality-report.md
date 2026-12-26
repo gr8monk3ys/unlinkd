@@ -64,7 +64,7 @@ records a round of feature work that closed real gaps.
 
 **Honest reframing of the original scores:** the prior "7.8/10, pilot-ready"
 was generous. Connector *automation* remains minimal (a handful of agent steps
-vs. ~150 manual ones), there is no cross-device sync by design, and large parts
+vs. ~150 manual ones), cross-device sync is manual and Chromium-only (added later), and large parts
 of the PRD (MFA posture, recovery enforcement, compliance profiles, infra
 stack) are unbuilt. Treat this as a solid local-first MVP, not a production
 service.
@@ -75,7 +75,7 @@ Assessment of the current TypeScript/React MVP codebase for maintainability, rel
 ## Executive summary
 - **Overall readiness (Feb 15, 2026):** **Pilot-ready local-first app** (still not “enterprise production”).
 - **Strengths:** strict `lint`/`test`/`build` gates, consent-safe graphing, runtime validation/normalization, encrypted vault + encrypted evidence store, encrypted backup/export, and an encrypted + integrity-checked local audit trail.
-- **Top blockers before broader production:** limited connector coverage/content governance, e2e coverage needs expansion (initial smoke exists), and no cross-device sync strategy (by design today).
+- **Top blockers before broader production:** limited connector coverage/content governance, e2e coverage needs expansion (initial smoke exists), and no cross-device sync strategy (at the time; see ADR 0003).
 
 ## Recent hardening (Feb 14, 2026)
 - **Encrypted “vault” state added (localStorage)**

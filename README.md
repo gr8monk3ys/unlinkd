@@ -103,12 +103,14 @@ Shipped today:
 - Encrypted backup export/import (import is validated as ciphertext and is
   non-destructive: a malformed or wrong-passphrase backup is rejected before any
   existing data is touched) and exportable Markdown reports.
+- **Optional sync between devices**, off by default, through one encrypted file
+  in a folder your own storage app (iCloud Drive, Dropbox, Nextcloud, Syncthing)
+  already copies. See *Sync between devices* below.
 - Optional local Playwright agent for **evidence capture** (see the honest
   scope note below).
 
-Not yet built (tracked in the PRD as future work): cross-device sync, MFA
-posture scoring, recovery-factor enforcement, and the self-hosted
-infrastructure/network stack. Jurisdiction compliance profiles now exist for
+Not yet built (tracked in the PRD as future work): MFA posture scoring,
+recovery-factor enforcement, and the self-hosted infrastructure/network stack. Jurisdiction compliance profiles now exist for
 deadline tracking (GDPR, CCPA, California DROP), but they do not yet drive
 per-jurisdiction connector selection or request wording.
 
@@ -150,6 +152,30 @@ from published guidance, dated, and shown with the citation and arithmetic behin
 them so you can check any figure before relying on it. Confirm the window that
 applies to you before escalating to a regulator.
 
+## Sync between devices
+
+Sync is manual and off until you choose a folder. It needs Chrome, Edge or
+another Chromium browser on a computer; elsewhere, move an encrypted backup by
+hand.
+
+1. On the first device, open **Backup → Sync between devices → Choose Sync
+   Folder** and pick a folder that your storage app copies to your other device.
+   Press **Sync Now**. unlinkd writes `unlinkd-sync.json` there.
+2. On the other device, create a vault with **the same passphrase**, choose the
+   same folder, press **Sync Now**, then **Use the File's Version**.
+3. After that, press **Sync Now** before you start on a device and again when
+   you finish.
+
+Nothing is merged and nothing is replaced without asking. If the file is newer,
+if both devices changed, or if the file is not a successor of what this device
+last synced, unlinkd says which and you pick a side. A version you give up is
+downloaded as an ordinary encrypted backup. If the file was damaged, altered or
+written with another passphrase, neither side is touched.
+
+The file holds the vault, audit log and evidence. The app never contacts the
+storage service, so it holds no storage password or token. Sync is not a
+substitute for a backup: a mistake syncs too.
+
 ## Security model
 
 Plain statement of what the local-first design does and does not protect:
@@ -174,6 +200,16 @@ Plain statement of what the local-first design does and does not protect:
   key is configured, and rejects feeds older than the cached version. Manually
   *imported* connector packs are unsigned and shown as unverified — only import
   packs you trust.
+- **Sync file.** The whole file is one AES-256-GCM envelope under a key derived
+  from your passphrase with scrypt and a fresh salt and nonce on every write, so
+  the storage provider cannot read it, or alter it or swap parts of it
+  unnoticed. It can still see that the file exists, its size and when it
+  changes, can delete it, and can try to guess your passphrase offline. It can
+  also put back an older copy: a device that synced past that copy says so, but
+  one syncing for the first time cannot tell. This browser also keeps,
+  unencrypted, its reference to the folder, when it last synced, and a random id
+  and hash of what was synced; turning sync off or wiping local data removes
+  them, but not the file itself.
 - **Not protected against:** a device already compromised while unlocked (malware,
   a malicious browser extension, or someone with your passphrase). XSS is
   mitigated by a strict CSP but would be serious if it occurred. This is not a
@@ -181,7 +217,7 @@ Plain statement of what the local-first design does and does not protect:
 - **Durability, not just confidentiality.** The realistic way to lose this data
   is browser eviction, not an attacker. unlinkd requests persistent storage on
   unlock and reports whether it was granted (Backup tab), but the only durable
-  copy is an exported backup — the app warns when the last one is over 14 days
+  copies are an exported backup and, if you use it, a synced file — the app warns when the last one is over 14 days
   old.
 - **Multi-tab writes are guarded, not merged.** Vault saves use a
   compare-and-swap against the stored ciphertext, and audit appends retry on top
@@ -330,6 +366,11 @@ Unlocks and persists the encrypted vault state used by the UI.
 
 ### `exportBackup()` / `importBackup(payload)`
 Exports and imports ciphertext-only backups (vault + audit + evidence payloads).
+
+### `syncWithFile({ target, base, passphrase, answer })`
+Compares this device with the sync file and either writes, reports it is up to
+date, or returns the choice the user has to make. `target` only needs `read` and
+`write`.
 
 ### `putEvidencePayload(id, payload)` / `getEvidencePayload(id)`
 Stores and retrieves encrypted evidence payloads from IndexedDB.

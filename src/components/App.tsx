@@ -206,6 +206,7 @@ export function App(): React.JSX.Element {
           onDownloadEvidence={(meta) => void app.handleDownloadEvidence(meta)}
           onRecordRequest={app.handleRecordRequest}
           onRecordResponse={app.handleRecordResponse}
+          onCloseRequest={app.handleCloseRequest}
         />
         </div>
       ) : null}
@@ -246,6 +247,8 @@ export function App(): React.JSX.Element {
           storageHealth={app.storageHealth}
           legacyEvidenceCount={app.legacyEvidenceCount}
           onUpgradeLegacyEvidence={() => void app.handleUpgradeLegacyEvidence()}
+          handleChooseSyncFolder={app.handleChooseSyncFolder}
+          handleSync={app.handleSync}
         />
         </div>
       ) : null}

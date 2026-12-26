@@ -125,13 +125,19 @@ export function DashboardTab(props: DashboardTabProps): React.JSX.Element {
               </li>
             ))}
           </ul>
-          {remindersSupported && !remindersEnabled ? (
-            <button type="button" onClick={() => onEnableReminders()}>
-              Enable desktop reminders
-            </button>
-          ) : null}
-          {remindersEnabled ? <p role="status">Desktop reminders enabled.</p> : null}
         </section>
+      ) : null}
+
+      {/* Offered from the first scheduled recheck: asking only once one is due
+          would be too late to be reminded of it. */}
+      {remindersSupported && (connectorInstances ?? []).some((instance) => instance.nextCheckAt) ? (
+        remindersEnabled ? (
+          <p role="status">Desktop reminders enabled.</p>
+        ) : (
+          <button type="button" onClick={() => onEnableReminders()}>
+            Enable desktop reminders
+          </button>
+        )
       ) : null}
 
       <ProgressOverview

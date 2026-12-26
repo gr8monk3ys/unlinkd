@@ -20,6 +20,7 @@ export interface RequestPanelProps {
     outcome: RequestOutcome,
     options?: { extensionClaimed?: boolean }
   ) => Promise<boolean>;
+  onCloseRequest: (instanceId: string, requestId: string) => Promise<boolean>;
 }
 
 const CHANNELS: RequestChannel[] = ['web_form', 'email', 'postal', 'phone', 'in_app'];
@@ -41,7 +42,7 @@ const STATUS_LABELS: Record<string, string> = {
  * facts the deadline engine needs and an escalation would have to cite.
  */
 export function RequestPanel(props: RequestPanelProps): React.JSX.Element {
-  const { instance, onRecordRequest, onRecordResponse } = props;
+  const { instance, onRecordRequest, onRecordResponse, onCloseRequest } = props;
 
   const [profileId, setProfileId] = useState(COMPLIANCE_PROFILES[0]?.id ?? 'gdpr');
   const [basisId, setBasisId] = useState(COMPLIANCE_PROFILES[0]?.bases[0]?.id ?? '');
@@ -123,7 +124,10 @@ export function RequestPanel(props: RequestPanelProps): React.JSX.Element {
                         </option>
                       ))}
                       <option value={EXTENSION_CHOICE}>Acknowledged, claimed an extension</option>
-                    </select>
+                    </select>{' '}
+                    <button type="button" onClick={() => void onCloseRequest(instance.id, request.id)}>
+                      Close request
+                    </button>
                   </div>
                 ) : null}
               </li>

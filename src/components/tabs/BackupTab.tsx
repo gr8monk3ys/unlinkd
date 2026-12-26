@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { BACKUP_STALE_DAYS, formatBytes, type BackupFreshness, type StorageHealth } from '../../core/storage';
+import { SyncPanel } from '../SyncPanel';
+import type { SyncHandlers } from '../useSync';
 
-interface BackupTabProps {
+interface BackupTabProps extends SyncHandlers {
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
   onWipeAllData: () => void;
@@ -18,7 +20,9 @@ export function BackupTab({
   backupStatus,
   storageHealth,
   legacyEvidenceCount,
-  onUpgradeLegacyEvidence
+  onUpgradeLegacyEvidence,
+  handleChooseSyncFolder,
+  handleSync
 }: BackupTabProps): React.JSX.Element {
   const [confirmingWipe, setConfirmingWipe] = useState(false);
 
@@ -26,8 +30,8 @@ export function BackupTab({
     <section>
       <h2>Backup</h2>
       <p>
-        There is no passphrase recovery and no server-side copy. An exported backup is the only
-        thing that survives a cleared browser profile, a reinstall, or a lost device.
+        There is no passphrase recovery and no server-side copy. Only an exported backup or a synced
+        file survives a cleared browser profile, a reinstall, or a lost device.
       </p>
 
       {backupStatus.never ? (
@@ -65,6 +69,8 @@ export function BackupTab({
           }}
         />
       </label>
+
+      <SyncPanel handleChooseSyncFolder={handleChooseSyncFolder} handleSync={handleSync} />
 
       <h3>Storage health</h3>
       {storageHealth === null ? (
