@@ -1,6 +1,7 @@
 import { clearAuditCiphertext, getRawAuditCiphertext, setRawAuditCiphertext } from './audit';
 import { decryptJson, isEncryptedPayload } from './crypto';
 import { clearEvidenceStore, listEvidencePayloads, putEvidencePayload } from './evidence';
+import { clearSyncSettings } from './syncFolder';
 import { isRecord, nowIso } from './utils';
 import { clearVaultCiphertext, getRawVaultCiphertext, isVaultPlaintext, setRawVaultCiphertext } from './vault';
 
@@ -169,4 +170,5 @@ export async function wipeAllData(): Promise<void> {
   clearVaultCiphertext();
   clearAuditCiphertext();
   await clearEvidenceStore();
+  await clearSyncSettings();
 }

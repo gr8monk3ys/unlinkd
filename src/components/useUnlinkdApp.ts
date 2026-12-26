@@ -55,6 +55,8 @@ import { dueConnectorInstances } from '../core/connectors';
 import { requestsNeedingAttention } from '../core/compliance/deadlines';
 import { summarizeCoverage } from '../core/coverage';
 import { useRemovalRequests } from './useRemovalRequests';
+import { clearSyncSettings } from '../core/syncFolder';
+import { useSync } from './useSync';
 import {
   addAccount,
   addConnectorInstance,
@@ -578,6 +580,10 @@ export function useUnlinkdApp() {
         return;
       }
 
+      // A folder remembered from a vault this browser has since lost would take
+      // the empty one for its next version, and sync it over the real data.
+      // Without IndexedDB there is no remembered folder, and no sync either.
+      await clearSyncSettings().catch(() => undefined);
       const empty = createEmptyVault();
       await saveVault(empty, passphrase);
       setVault(empty);
@@ -1440,6 +1446,25 @@ export function useUnlinkdApp() {
     });
   }
 
+  /** Shows the vault now in storage, after an import or sync replaced it. */
+  async function adoptStoredVault(): Promise<void> {
+    const loaded = passphrase ? await unlockVault(passphrase) : null;
+    if (loaded) {
+      setVault(loaded);
+      setIsUnlocked(true);
+      setVaultPresent(true);
+      // Re-baseline the anchor (and re-run the tamper check) against the
+      // imported vault + audit pair, rather than whatever was cached from
+      // before the import.
+      await loadAuditCount(passphrase, loaded);
+    } else {
+      setVault(null);
+      setIsUnlocked(false);
+      setVaultPresent(vaultExists());
+      storedVaultRef.current = null;
+    }
+  }
+
   async function handleImportBackup(file: File): Promise<void> {
     await withBusy(async () => {
       const text = await file.text();
@@ -1461,23 +1486,7 @@ export function useUnlinkdApp() {
       }
       setError(null);
 
-      // Re-unlock after import.
-      const loaded = passphrase ? await unlockVault(passphrase) : null;
-      if (loaded) {
-        setVault(loaded);
-        setIsUnlocked(true);
-        setVaultPresent(true);
-        // Re-baseline the anchor (and re-run the tamper check) against the
-        // imported vault + audit pair, rather than whatever was cached from
-        // before the import.
-        await loadAuditCount(passphrase, loaded);
-      } else {
-        setVault(null);
-        setIsUnlocked(false);
-        setVaultPresent(vaultExists());
-        storedVaultRef.current = null;
-      }
-
+      await adoptStoredVault();
       await audit('vault_imported', 'backup:import');
     });
   }
@@ -1640,6 +1649,18 @@ export function useUnlinkdApp() {
   const due = dueConnectorInstances(connectorInstances);
   const backupStatus = backupFreshness(vault?.settings.lastBackupExportAt);
 
+  const sync = useSync({
+    passphrase,
+    audit,
+    withBusy,
+    setError,
+    adoptStoredVault: async () => {
+      await adoptStoredVault();
+      broadcastVaultChanged();
+    },
+    downloadReplaced: (backup) =>
+      downloadJsonFile(`unlinkd-replaced-${new Date().toISOString().slice(0, 10)}.json`, backup)
+  });
   const removalRequests = useRemovalRequests({ vault, setVault, persist, audit, withBusy, setError });
   // Scoped to the active persona, like every other derived list here.
   const requestsAttention = vault
@@ -1718,6 +1739,7 @@ export function useUnlinkdApp() {
     // removal requests
     requestsAttention,
     coverage,
-    ...removalRequests
+    ...removalRequests,
+    ...sync
   };
 }

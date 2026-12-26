@@ -80,6 +80,20 @@ _Avoid_: Database, store
 An encrypted export file of the vault and evidence, imported to restore.
 _Avoid_: Snapshot
 
+### Sync
+
+**Sync file**:
+The one encrypted file, `unlinkd-sync.json`, holding a whole backup that devices pass between them.
+_Avoid_: Remote, cloud copy
+
+**Sync folder**:
+The directory the user picked to hold the sync file, copied between devices by their own storage app.
+_Avoid_: Backend, provider
+
+**Revision**:
+The random id of one written version of the sync file, which also lists the revisions it replaces.
+_Avoid_: Version, timestamp
+
 ### Compliance
 
 **Removal request**:
