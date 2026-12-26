@@ -411,3 +411,27 @@ describe('App audit anchor (truncation / rollback detection)', () => {
     expect(await screen.findByText(TAMPER)).toBeInTheDocument();
   });
 });
+
+describe('App desktop reminders', () => {
+  it('offers them as soon as a recheck is scheduled, not only once one is overdue', async () => {
+    vi.stubGlobal('Notification', { permission: 'default', requestPermission: () => Promise.resolve('granted') });
+    const vault = createEmptyVault();
+    const instance = {
+      id: 'ci1',
+      connectorId: 'broker-whitepages',
+      personaId: vault.activePersonaId,
+      state: 'recheck_scheduled' as const,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      nextCheckAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      evidence: []
+    };
+    await saveVault({ ...vault, connectorInstances: [instance] }, STRONG);
+    render(<App />);
+    await unlock();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable desktop reminders' }));
+    expect(await screen.findByText('Desktop reminders enabled.')).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+});
