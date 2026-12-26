@@ -303,6 +303,11 @@ export function useUnlinkdApp() {
     setBusy(true);
     try {
       return await fn();
+    } catch (caught) {
+      // Full or blocked storage throws from deep inside an action. Without this
+      // the click would appear to have worked.
+      setError(caught instanceof Error ? caught.message : 'Something went wrong. Check that your last change was saved.');
+      return null;
     } finally {
       busyRef.current = false;
       setBusy(false);

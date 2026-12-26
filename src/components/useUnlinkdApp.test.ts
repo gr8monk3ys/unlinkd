@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as audit from '../core/audit';
 import { appendAuditRecord, getAuditStorageKey, type AuditAnchor } from '../core/audit';
 import { decryptJson, encryptJson } from '../core/crypto';
+import * as evidence from '../core/evidence';
+import { builtinConnectorCatalog } from '../connectors/catalog';
 import { createEmptyVault, getVaultStorageKey, saveVault, type VaultStateV1 } from '../core/vault';
 import { useUnlinkdApp } from './useUnlinkdApp';
 
@@ -220,4 +222,23 @@ describe('useUnlinkdApp audit anchor across tabs', () => {
       expect((await storedVault()).auditAnchor?.count).toBe(2);
     }
   );
+});
+
+describe('useUnlinkdApp storage failures', () => {
+  it('says so when evidence cannot be stored, and lists nothing it does not hold', async () => {
+    const { result } = await unlockedApp();
+    await act(() => result.current.handleAddConnector(builtinConnectorCatalog[0]!));
+    const { id } = result.current.connectorInstances[0]!;
+    vi.spyOn(evidence, 'putEvidencePayload').mockRejectedValue(new Error('Storage is full.'));
+
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await result.current.handleAddNoteEvidence(id, 'what I sent', '');
+    });
+
+    expect(saved).toBe(false);
+    expect(result.current.error).toBe('Storage is full.');
+    expect(result.current.busy).toBe(false);
+    expect(result.current.connectorInstances[0]!.evidence).toEqual([]);
+  });
 });

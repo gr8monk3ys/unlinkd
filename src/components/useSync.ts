@@ -25,20 +25,9 @@ export interface SyncHandlers {
 export function useSync(deps: SyncDeps): SyncHandlers {
   const { passphrase, audit, withBusy, setError, adoptStoredVault, downloadReplaced } = deps;
 
-  async function guarded<T>(fn: () => Promise<T>): Promise<T | null> {
-    return withBusy(async () => {
-      setError(null);
-      try {
-        return await fn();
-      } catch (caught) {
-        setError(caught instanceof Error ? caught.message : 'Sync failed.');
-        return null;
-      }
-    });
-  }
-
   async function handleChooseSyncFolder(): Promise<boolean> {
-    const chosen = await guarded(async () => {
+    const chosen = await withBusy(async () => {
+      setError(null);
       const folder = await pickSyncFolder();
       if (folder) {
         await saveSyncSettings({ folder, base: null, syncedAt: null });
@@ -49,7 +38,8 @@ export function useSync(deps: SyncDeps): SyncHandlers {
   }
 
   async function handleSync(answer?: SyncOptions['answer']): Promise<SyncResult | null> {
-    return guarded(async () => {
+    return withBusy(async () => {
+      setError(null);
       const settings = await loadSyncSettings();
       if (!settings) {
         throw new Error('Choose a sync folder first.');
